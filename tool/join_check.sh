@@ -16,7 +16,7 @@ PORT=$((20000 + RANDOM % 20000))
 python3 -m http.server "$PORT" >/dev/null 2>&1 &
 SERVER=$!
 trap 'kill $SERVER 2>/dev/null || true' EXIT
-sleep 1
+for _ in $(seq 50); do curl -sf -o /dev/null "http://127.0.0.1:$PORT/" && break; sleep 0.2; done
 fail=0
 for n in cmaf absolute sidx dash; do
   cat > "spec_$n.json" <<JSON

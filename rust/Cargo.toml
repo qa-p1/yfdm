@@ -44,3 +44,6 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
 lto = "thin"
 codegen-units = 4
 strip = "debuginfo"
+
+[patch.crates-io]
+rquickjs-sys = { path = "third_party/rquickjs-sys" }
