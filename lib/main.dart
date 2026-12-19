@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -13,6 +14,7 @@ import 'core/intake.dart';
 import 'core/paths.dart';
 import 'core/prefs.dart';
 import 'core/resolver.dart';
+import 'core/self_test.dart';
 import 'src/rust/api/engine.dart' as rust;
 import 'src/rust/frb_generated.dart';
 
@@ -46,6 +48,11 @@ Future<void> main(List<String> args) async {
   // `yfdm <link>` from a terminal or a browser's "open with".
   for (final a in args) {
     Intake.instance.push(a);
+  }
+
+  final selfTest = Platform.environment['YFDM_SELFTEST'];
+  if (selfTest != null) {
+    unawaited(runSelfTest(selfTest, support.path));
   }
 
   runApp(YfdmApp(downloads: downloads, prefs: prefs, resolver: Resolver()));

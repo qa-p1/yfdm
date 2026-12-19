@@ -141,6 +141,11 @@ jobs:
           codesign --force --deep --sign - "$APP"
           mkdir -p dmg && cp -R "$APP" dmg/ && ln -s /Applications dmg/Applications
           hdiutil create -volname yfdm -srcfolder dmg -ov -format UDZO yfdm-macos.dmg
+      - name: Smoke test the release build
+        run: |
+          YFDM_SELFTEST=$RUNNER_TEMP/selftest.json timeout 300 build/macos/Build/Products/Release/yfdm.app/Contents/MacOS/yfdm || code=$?
+          cat $RUNNER_TEMP/selftest.json || true
+          exit ${code:-0}
       - uses: actions/upload-artifact@v4
         with: { name: macos, path: yfdm-macos.dmg }
 
@@ -162,6 +167,14 @@ jobs:
           dart run serious_python:main package python/src -p Windows $PY_REQS --cleanup-packages
       - name: Build
         run: flutter build windows --release
+      - name: Smoke test the release build
+        shell: pwsh
+        run: |
+          $env:YFDM_SELFTEST = "$env:RUNNER_TEMP\selftest.json"
+          $p = Start-Process -FilePath build\windows\x64\runner\Release\yfdm.exe -PassThru
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Host "timed out" }
+          Get-Content $env:YFDM_SELFTEST -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { exit 1 }
       - name: Zip and installer
         shell: pwsh
         run: |
@@ -193,6 +206,12 @@ jobs:
           flutter build linux --release
           cp linux/packaging/yfdm.desktop assets/icon/icon_rounded.png build/linux/x64/release/bundle/
           tar -C build/linux/x64/release -czf yfdm-linux-x64.tar.gz --transform 's,^bundle,yfdm,' bundle
+      - name: Smoke test the release build
+        run: |
+          sudo apt-get install -y xvfb
+          YFDM_SELFTEST=$RUNNER_TEMP/selftest.json timeout 300 xvfb-run -a build/linux/x64/release/bundle/yfdm || code=$?
+          cat $RUNNER_TEMP/selftest.json || true
+          exit ${code:-0}
       - uses: actions/upload-artifact@v4
         with: { name: linux, path: yfdm-linux-x64.tar.gz }
 
