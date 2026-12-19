@@ -352,14 +352,16 @@ pub(crate) mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn resumes_after_pause() {
-        let body = data(20 * 1024 * 1024);
-        let srv = serve(body.clone(), Behavior { delay_ms: 30, ..Default::default() }).await;
+        // 10 chunks over 6 connections: once more than 6 chunks' worth has
+        // arrived, at least one chunk must be complete.
+        let body = data(40 * 1024 * 1024);
+        let srv = serve(body.clone(), Behavior { drip_ms: 4, ..Default::default() }).await;
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("f.bin");
         let ctl = Ctl::new();
         let c2 = ctl.clone();
         let pauser = tokio::spawn(async move {
-            while c2.counter.done() < 5 * 1024 * 1024 {
+            while c2.counter.done() < 30 * 1024 * 1024 {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
             c2.cancel.cancel();

@@ -41,7 +41,8 @@ class Extractor {
   Future<void> _start(String dataDir) async {
     final rnd = Random.secure();
     _token = List.generate(24, (_) => rnd.nextInt(16).toRadixString(16)).join();
-    final dir = Directory(p.join(dataDir, 'extractor'))..createSync(recursive: true);
+    final dir = Directory(p.join(dataDir, 'extractor'))
+      ..createSync(recursive: true);
     _portFile = p.join(dir.path, 'port');
     final pf = File(_portFile);
     if (pf.existsSync()) pf.deleteSync();
@@ -59,7 +60,8 @@ class Extractor {
 
   Future<void> _connect() async {
     if (_socket != null) return;
-    if (_starting == null) throw ExtractorError('offline', 'Extractor not started');
+    if (_starting == null)
+      throw ExtractorError('offline', 'Extractor not started');
     await _starting;
     final deadline = DateTime.now().add(const Duration(seconds: 40));
     int? port;
@@ -71,16 +73,28 @@ class Extractor {
       }
       await Future.delayed(const Duration(milliseconds: 150));
     }
-    if (port == null) throw ExtractorError('offline', 'Extractor did not start');
-    final s = await Socket.connect(InternetAddress.loopbackIPv4, port, timeout: const Duration(seconds: 5));
+    if (port == null)
+      throw ExtractorError('offline', 'Extractor did not start');
+    final s = await Socket.connect(
+      InternetAddress.loopbackIPv4,
+      port,
+      timeout: const Duration(seconds: 5),
+    );
     _socket = s;
-    s.cast<List<int>>().transform(utf8.decoder).transform(const LineSplitter()).listen(
+    s
+        .cast<List<int>>()
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen(
           _onLine,
           onDone: _onClosed,
           onError: (_) => _onClosed(),
           cancelOnError: true,
         );
-    final hello = await _send({'op': 'hello', 'token': _token}, timeout: const Duration(seconds: 10));
+    final hello = await _send({
+      'op': 'hello',
+      'token': _token,
+    }, timeout: const Duration(seconds: 10));
     if (hello is Map) {
       info = hello.cast<String, Object?>();
       hasFfmpeg = info['ffmpeg'] == true;
@@ -91,7 +105,10 @@ class Extractor {
   void _onClosed() {
     _socket = null;
     for (final c in _pending.values) {
-      if (!c.isCompleted) c.completeError(ExtractorError('offline', 'Extractor connection closed'));
+      if (!c.isCompleted)
+        c.completeError(
+          ExtractorError('offline', 'Extractor connection closed'),
+        );
     }
     _pending.clear();
   }
@@ -115,7 +132,9 @@ class Extractor {
         c.complete(msg['result']);
       } else {
         final e = (msg['error'] as Map?) ?? {};
-        c.completeError(ExtractorError('${e['code'] ?? 'failed'}', '${e['message'] ?? ''}'));
+        c.completeError(
+          ExtractorError('${e['code'] ?? 'failed'}', '${e['message'] ?? ''}'),
+        );
       }
       return;
     }
@@ -129,7 +148,11 @@ class Extractor {
       final out = await rust.jsEval(script: script);
       _write({'re': id, 'ok': true, 'result': out});
     } catch (e) {
-      _write({'re': id, 'ok': false, 'error': {'message': '$e'}});
+      _write({
+        're': id,
+        'ok': false,
+        'error': {'message': '$e'},
+      });
     }
   }
 
@@ -137,21 +160,33 @@ class Extractor {
     _socket?.add(utf8.encode('${jsonEncode(m)}\n'));
   }
 
-  Future<Object?> _send(Map<String, Object?> m, {Duration timeout = const Duration(seconds: 60), void Function(Map<String, Object?>)? onEvent}) {
+  Future<Object?> _send(
+    Map<String, Object?> m, {
+    Duration timeout = const Duration(seconds: 60),
+    void Function(Map<String, Object?>)? onEvent,
+  }) {
     final id = 'd${_next++}';
     final c = Completer<Object?>();
     _pending[id] = c;
     if (onEvent != null) _listeners[id] = onEvent;
     _write({...m, 'id': id});
-    return c.future.timeout(timeout, onTimeout: () {
-      _pending.remove(id);
-      throw ExtractorError('timeout', 'The site took too long to answer');
-    }).whenComplete(() => _listeners.remove(id));
+    return c.future
+        .timeout(
+          timeout,
+          onTimeout: () {
+            _pending.remove(id);
+            throw ExtractorError('timeout', 'The site took too long to answer');
+          },
+        )
+        .whenComplete(() => _listeners.remove(id));
   }
 
   Future<Map<String, Object?>> probe(String url) async {
     await _connect();
-    final r = await _send({'op': 'probe', 'url': url}, timeout: const Duration(seconds: 90));
+    final r = await _send({
+      'op': 'probe',
+      'url': url,
+    }, timeout: const Duration(seconds: 90));
     return (r as Map).cast<String, Object?>();
   }
 
@@ -167,15 +202,30 @@ class Extractor {
   }) async {
     await _connect();
     final r = await _send(
-      {'op': 'download', 'url': url, 'format': format, 'dir': dir, 'stem': stem, 'audio_format': audioFormat, 'job': jobId},
+      {
+        'op': 'download',
+        'url': url,
+        'format': format,
+        'dir': dir,
+        'stem': stem,
+        'audio_format': audioFormat,
+        'job': jobId,
+      },
       timeout: const Duration(hours: 6),
-      onEvent: (e) => onProgress((e['done'] as num?)?.toInt() ?? 0, (e['total'] as num?)?.toInt() ?? 0, (e['speed'] as num?)?.toDouble() ?? 0),
+      onEvent: (e) => onProgress(
+        (e['done'] as num?)?.toInt() ?? 0,
+        (e['total'] as num?)?.toInt() ?? 0,
+        (e['speed'] as num?)?.toDouble() ?? 0,
+      ),
     );
     return '${(r as Map)['path']}';
   }
 
   Future<void> cancelDownload(String jobId) async {
     if (_socket == null) return;
-    await _send({'op': 'cancel', 'target': jobId}, timeout: const Duration(seconds: 5)).catchError((_) => null);
+    await _send({
+      'op': 'cancel',
+      'target': jobId,
+    }, timeout: const Duration(seconds: 5)).catchError((_) => null);
   }
 }

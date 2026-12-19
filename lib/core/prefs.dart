@@ -20,7 +20,9 @@ class Prefs extends ChangeNotifier {
   }
 
   Future<void> _save() async {
-    await file.writeAsString(jsonEncode({'theme': themeMode.name, 'dir': downloadDir}));
+    await file.writeAsString(
+      jsonEncode({'theme': themeMode.name, 'dir': downloadDir}),
+    );
   }
 
   void setTheme(ThemeMode m) {

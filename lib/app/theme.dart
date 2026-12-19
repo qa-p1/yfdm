@@ -86,7 +86,13 @@ const kFont = 'Bricolage';
 /// Type scale (ratio ~1.25 from a 15px body). Display type runs narrow and
 /// heavy; body type opens up its optical size for small sizes.
 class Type {
-  static TextStyle _s(double size, double weight, {double width = 100, double height = 1.3, double tracking = 0}) {
+  static TextStyle _s(
+    double size,
+    double weight, {
+    double width = 100,
+    double height = 1.3,
+    double tracking = 0,
+  }) {
     final opsz = size.clamp(12, 96).toDouble();
     return TextStyle(
       fontFamily: kFont,
@@ -109,8 +115,15 @@ class Type {
   static final bodyStrong = _s(15, 600, height: 1.35);
   static final caption = _s(13, 460, height: 1.35, tracking: 0.05);
   static final small = _s(11.5, 560, height: 1.2, tracking: 0.2);
-  static final number = _s(17, 680, width: 80).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
-  static final numberSmall = _s(13, 520).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
+  static final number = _s(
+    17,
+    680,
+    width: 80,
+  ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
+  static final numberSmall = _s(
+    13,
+    520,
+  ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
 }
 
 extension PaletteX on BuildContext {
@@ -144,7 +157,10 @@ ThemeData buildTheme(Brightness b) {
       selectionHandleColor: p.accent,
     ),
     tooltipTheme: TooltipThemeData(
-      decoration: BoxDecoration(color: p.ink, borderRadius: BorderRadius.circular(10)),
+      decoration: BoxDecoration(
+        color: p.ink,
+        borderRadius: BorderRadius.circular(10),
+      ),
       textStyle: Type.caption.copyWith(color: p.bg),
     ),
     snackBarTheme: SnackBarThemeData(

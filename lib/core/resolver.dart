@@ -13,11 +13,17 @@ import 'options.dart';
 String? extractUrl(String text) {
   final t = text.trim();
   if (t.isEmpty) return null;
-  final m = RegExp(r'''https?://[^\s<>"'`]+''', caseSensitive: false).firstMatch(t);
+  final m = RegExp(
+    r'''https?://[^\s<>"'`]+''',
+    caseSensitive: false,
+  ).firstMatch(t);
   String? u = m?.group(0);
   if (u == null) {
     // Bare domains: "youtu.be/xyz", "www.example.com/file.zip"
-    final bare = RegExp(r'^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:/\S*)?$', caseSensitive: false);
+    final bare = RegExp(
+      r'^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:/\S*)?$',
+      caseSensitive: false,
+    );
     final first = t.split(RegExp(r'\s+')).first;
     if (bare.hasMatch(first)) u = 'https://$first';
   }
@@ -28,7 +34,10 @@ String? extractUrl(String text) {
     u = u.substring(0, u.length - 1);
   }
   final parsed = Uri.tryParse(u);
-  if (parsed == null || parsed.host.isEmpty || !parsed.host.contains('.') && parsed.host != 'localhost') return null;
+  if (parsed == null ||
+      parsed.host.isEmpty ||
+      !parsed.host.contains('.') && parsed.host != 'localhost')
+    return null;
   return u;
 }
 
@@ -38,13 +47,13 @@ String hostLabel(String url) {
 }
 
 Issue issueFor(String code) => switch (code) {
-      'login' => Issue.signIn,
-      'geo' => Issue.region,
-      'unavailable' => Issue.gone,
-      'protected' => Issue.protected,
-      'unsupported' => Issue.nothingFound,
-      _ => Issue.unreachable,
-    };
+  'login' => Issue.signIn,
+  'geo' => Issue.region,
+  'unavailable' => Issue.gone,
+  'protected' => Issue.protected,
+  'unsupported' => Issue.nothingFound,
+  _ => Issue.unreachable,
+};
 
 String _extOf(String url, {String fallback = 'bin'}) {
   final path = Uri.tryParse(url)?.path ?? '';
@@ -55,7 +64,8 @@ String _extOf(String url, {String fallback = 'bin'}) {
 }
 
 String _nameOf(String url) {
-  final segs = Uri.tryParse(url)?.pathSegments.where((s) => s.isNotEmpty).toList() ?? [];
+  final segs =
+      Uri.tryParse(url)?.pathSegments.where((s) => s.isNotEmpty).toList() ?? [];
   return segs.isEmpty ? hostLabel(url) : Uri.decodeComponent(segs.last);
 }
 
@@ -64,13 +74,19 @@ class Resolver {
   final bool useExtractor;
 
   Future<LinkResult> resolve(String url, {int depth = 0}) async {
-    final rustFuture = rust.linkProbe(url: url).then<rt.LinkProbe?>((v) => v, onError: (_) => null);
+    final rustFuture = rust
+        .linkProbe(url: url)
+        .then<rt.LinkProbe?>((v) => v, onError: (_) => null);
     final pyFuture = useExtractor
-        ? Extractor.instance.probe(url).then<Object>((v) => v, onError: (Object e) => e)
+        ? Extractor.instance
+              .probe(url)
+              .then<Object>((v) => v, onError: (Object e) => e)
         : Future<Object>.value(ExtractorError('offline', 'off'));
 
     final probe = await rustFuture;
-    if (probe != null && probe.kind == rt.LinkKind.file && (probe.status < 400)) {
+    if (probe != null &&
+        probe.kind == rt.LinkKind.file &&
+        (probe.status < 400)) {
       return fileResult(probe);
     }
     if (probe != null && probe.kind == rt.LinkKind.stream) {
@@ -90,19 +106,24 @@ class Resolver {
             thumbnail: py['thumbnail'] as String? ?? probe?.thumbnail,
             entries: (py['entries'] as List? ?? [])
                 .map((e) => (e as Map).cast<String, Object?>())
-                .map((e) => PlaylistEntry(
-                      title: '${e['title']}',
-                      url: '${e['url']}',
-                      thumbnail: e['thumbnail'] as String?,
-                      duration: (e['duration'] as num?)?.toDouble(),
-                      uploader: e['uploader'] as String?,
-                    ))
+                .map(
+                  (e) => PlaylistEntry(
+                    title: '${e['title']}',
+                    url: '${e['url']}',
+                    thumbnail: e['thumbnail'] as String?,
+                    duration: (e['duration'] as num?)?.toDouble(),
+                    uploader: e['uploader'] as String?,
+                  ),
+                )
                 .toList(),
           );
         case 'redirect':
           if (depth < 3) return resolve('${py['target']}', depth: depth + 1);
         case 'media':
-          final r = buildMediaResult(py, hasFfmpeg: Extractor.instance.hasFfmpeg);
+          final r = buildMediaResult(
+            py,
+            hasFfmpeg: Extractor.instance.hasFfmpeg,
+          );
           if (r.hasMedia) {
             return probe == null ? r : _withPageExtras(r, probe);
           }
@@ -120,15 +141,24 @@ class Resolver {
       return LinkResult(url: url, kind: LinkKind.problem, issue: issue);
     }
     if (probe == null) {
-      return LinkResult(url: url, kind: LinkKind.problem, issue: issueFor(code == 'unsupported' ? 'network' : code));
+      return LinkResult(
+        url: url,
+        kind: LinkKind.problem,
+        issue: issueFor(code == 'unsupported' ? 'network' : code),
+      );
     }
-    return await pageResult(probe, issue: code == 'unsupported' ? null : issueFor(code));
+    return await pageResult(
+      probe,
+      issue: code == 'unsupported' ? null : issueFor(code),
+    );
   }
 
   LinkResult fileResult(rt.LinkProbe p) {
     final name = p.fileName ?? _nameOf(p.finalUrl);
     final dot = name.lastIndexOf('.');
-    final ext = dot > 0 ? name.substring(dot + 1).toLowerCase() : _extOf(p.finalUrl);
+    final ext = dot > 0
+        ? name.substring(dot + 1).toLowerCase()
+        : _extOf(p.finalUrl);
     final stem = dot > 0 ? name.substring(0, dot) : name;
     final size = p.size?.toInt();
     final choice = Choice(
@@ -139,15 +169,39 @@ class Resolver {
       size: size,
       url: p.finalUrl,
       name: stem,
-      plan: EnginePlan(parts: [PartData(kind: PartKindData.http, url: p.finalUrl, ext: ext, sizeHint: size)], ext: ext),
+      plan: EnginePlan(
+        parts: [
+          PartData(
+            kind: PartKindData.http,
+            url: p.finalUrl,
+            ext: ext,
+            sizeHint: size,
+          ),
+        ],
+        ext: ext,
+      ),
     );
-    return LinkResult(url: p.finalUrl, kind: LinkKind.file, title: name, site: hostLabel(p.finalUrl), files: [choice]);
+    return LinkResult(
+      url: p.finalUrl,
+      kind: LinkKind.file,
+      title: name,
+      site: hostLabel(p.finalUrl),
+      files: [choice],
+    );
   }
 
-  Future<LinkResult> streamResult(String url, {String? title, String? thumbnail, Map<String, String> headers = const {}}) async {
+  Future<LinkResult> streamResult(
+    String url, {
+    String? title,
+    String? thumbnail,
+    Map<String, String> headers = const {},
+  }) async {
     final choices = <Choice>[];
     try {
-      final vs = await rust.streamVariants(url: url, headers: headers.entries.map((e) => (e.key, e.value)).toList());
+      final vs = await rust.streamVariants(
+        url: url,
+        headers: headers.entries.map((e) => (e.key, e.value)).toList(),
+      );
       final seen = <int>{};
       for (final v in vs) {
         final h = v.height?.toInt();
@@ -155,31 +209,69 @@ class Resolver {
         if (rung != null && !seen.add(rung)) continue;
         // Separate audio tracks can't be joined from transport streams: keep muxed variants.
         if (v.audioUrl != null) continue;
-        choices.add(Choice(
-          key: rung == null ? 's:${v.bandwidth}' : 'v:$rung',
-          kind: ChoiceKind.video,
-          label: rung == null ? '${(v.bandwidth.toInt() / 1000).round()} kbps' : qualityLabel(rung),
-          detail: 'Stream',
-          height: rung,
-          plan: EnginePlan(parts: [PartData(kind: PartKindData.hls, url: v.url, headers: headers, ext: 'ts')], ext: 'ts'),
-        ));
+        choices.add(
+          Choice(
+            key: rung == null ? 's:${v.bandwidth}' : 'v:$rung',
+            kind: ChoiceKind.video,
+            label: rung == null
+                ? '${(v.bandwidth.toInt() / 1000).round()} kbps'
+                : qualityLabel(rung),
+            detail: 'Stream',
+            height: rung,
+            plan: EnginePlan(
+              parts: [
+                PartData(
+                  kind: PartKindData.hls,
+                  url: v.url,
+                  headers: headers,
+                  ext: 'ts',
+                ),
+              ],
+              ext: 'ts',
+            ),
+          ),
+        );
       }
     } catch (_) {}
     if (choices.isEmpty) {
-      choices.add(Choice(
-        key: 'v:best',
-        kind: ChoiceKind.video,
-        label: 'Best',
-        detail: 'Stream',
-        plan: EnginePlan(parts: [PartData(kind: PartKindData.hls, url: url, headers: headers, ext: 'ts')], ext: 'ts'),
-      ));
+      choices.add(
+        Choice(
+          key: 'v:best',
+          kind: ChoiceKind.video,
+          label: 'Best',
+          detail: 'Stream',
+          plan: EnginePlan(
+            parts: [
+              PartData(
+                kind: PartKindData.hls,
+                url: url,
+                headers: headers,
+                ext: 'ts',
+              ),
+            ],
+            ext: 'ts',
+          ),
+        ),
+      );
     }
-    return LinkResult(url: url, kind: LinkKind.media, title: title, thumbnail: thumbnail, site: hostLabel(url), video: choices);
+    return LinkResult(
+      url: url,
+      kind: LinkKind.media,
+      title: title,
+      thumbnail: thumbnail,
+      site: hostLabel(url),
+      video: choices,
+    );
   }
 
   LinkResult _withPageExtras(LinkResult r, rt.LinkProbe p) {
     final extras = pageChoices(p);
-    return r.copyWith(images: extras.images, files: extras.files, page: extras.page, thumbnail: r.thumbnail ?? p.thumbnail);
+    return r.copyWith(
+      images: extras.images,
+      files: extras.files,
+      page: extras.page,
+      thumbnail: r.thumbnail ?? p.thumbnail,
+    );
   }
 
   Future<LinkResult> pageResult(rt.LinkProbe p, {Issue? issue}) async {
@@ -190,9 +282,22 @@ class Resolver {
     for (final m in p.media) {
       i++;
       if (m.kind == 'stream') {
-        final s = await streamResult(m.url, title: p.title, thumbnail: p.thumbnail);
+        final s = await streamResult(
+          m.url,
+          title: p.title,
+          thumbnail: p.thumbnail,
+        );
         for (final c in s.video) {
-          video.add(Choice(key: '${c.key}#$i', kind: c.kind, label: c.label, detail: c.detail, height: c.height, plan: c.plan));
+          video.add(
+            Choice(
+              key: '${c.key}#$i',
+              kind: c.kind,
+              label: c.label,
+              detail: c.detail,
+              height: c.height,
+              plan: c.plan,
+            ),
+          );
         }
         continue;
       }
@@ -200,10 +305,22 @@ class Resolver {
       final c = Choice(
         key: 'm:$i',
         kind: m.kind == 'audio' ? ChoiceKind.audio : ChoiceKind.video,
-        label: p.media.length == 1 ? (m.kind == 'audio' ? 'Audio' : 'Video') : _nameOf(m.url),
+        label: p.media.length == 1
+            ? (m.kind == 'audio' ? 'Audio' : 'Video')
+            : _nameOf(m.url),
         detail: ext.toUpperCase(),
         url: m.url,
-        plan: EnginePlan(parts: [PartData(kind: PartKindData.http, url: m.url, ext: ext, headers: {'Referer': p.finalUrl})], ext: ext),
+        plan: EnginePlan(
+          parts: [
+            PartData(
+              kind: PartKindData.http,
+              url: m.url,
+              ext: ext,
+              headers: {'Referer': p.finalUrl},
+            ),
+          ],
+          ext: ext,
+        ),
       );
       (m.kind == 'audio' ? audio : video).add(c);
     }
@@ -223,21 +340,35 @@ class Resolver {
     );
   }
 
-  ({List<Choice> images, List<Choice> files, Choice page}) pageChoices(rt.LinkProbe p) {
+  ({List<Choice> images, List<Choice> files, Choice page}) pageChoices(
+    rt.LinkProbe p,
+  ) {
     final images = <Choice>[];
     var n = 0;
     for (final u in p.images) {
       n++;
       final ext = _extOf(u, fallback: 'jpg');
-      images.add(Choice(
-        key: 'img:$n',
-        kind: ChoiceKind.image,
-        label: _nameOf(u),
-        detail: ext.toUpperCase(),
-        url: u,
-        name: '${p.title ?? hostLabel(p.finalUrl)} $n',
-        plan: EnginePlan(parts: [PartData(kind: PartKindData.http, url: u, ext: ext, headers: {'Referer': p.finalUrl})], ext: ext),
-      ));
+      images.add(
+        Choice(
+          key: 'img:$n',
+          kind: ChoiceKind.image,
+          label: _nameOf(u),
+          detail: ext.toUpperCase(),
+          url: u,
+          name: '${p.title ?? hostLabel(p.finalUrl)} $n',
+          plan: EnginePlan(
+            parts: [
+              PartData(
+                kind: PartKindData.http,
+                url: u,
+                ext: ext,
+                headers: {'Referer': p.finalUrl},
+              ),
+            ],
+            ext: ext,
+          ),
+        ),
+      );
     }
     final files = p.files.map((f) {
       final ext = f.ext.isEmpty ? 'bin' : f.ext;
@@ -249,7 +380,17 @@ class Resolver {
         detail: ext.toUpperCase(),
         url: f.url,
         name: dot > 0 ? f.name.substring(0, dot) : f.name,
-        plan: EnginePlan(parts: [PartData(kind: PartKindData.http, url: f.url, ext: ext, headers: {'Referer': p.finalUrl})], ext: ext),
+        plan: EnginePlan(
+          parts: [
+            PartData(
+              kind: PartKindData.http,
+              url: f.url,
+              ext: ext,
+              headers: {'Referer': p.finalUrl},
+            ),
+          ],
+          ext: ext,
+        ),
       );
     }).toList();
     final page = Choice(
@@ -259,7 +400,12 @@ class Resolver {
       detail: 'HTML',
       url: p.finalUrl,
       name: p.title ?? hostLabel(p.finalUrl),
-      plan: EnginePlan(parts: [PartData(kind: PartKindData.http, url: p.finalUrl, ext: 'html')], ext: 'html'),
+      plan: EnginePlan(
+        parts: [
+          PartData(kind: PartKindData.http, url: p.finalUrl, ext: 'html'),
+        ],
+        ext: 'html',
+      ),
     );
     return (images: images, files: files, page: page);
   }

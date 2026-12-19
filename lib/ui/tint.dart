@@ -25,17 +25,25 @@ class Tints {
 
   static Future<Color?> _compute(String url) async {
     try {
-      final provider = ResizeImage(artworkImage(url), width: 24, height: 24, policy: ResizeImagePolicy.fit);
+      final provider = ResizeImage(
+        artworkImage(url),
+        width: 24,
+        height: 24,
+        policy: ResizeImagePolicy.fit,
+      );
       final completer = Completer<ui.Image>();
       final stream = provider.resolve(ImageConfiguration.empty);
       late final ImageStreamListener l;
-      l = ImageStreamListener((info, _) {
-        completer.complete(info.image.clone());
-        stream.removeListener(l);
-      }, onError: (e, _) {
-        completer.completeError(e);
-        stream.removeListener(l);
-      });
+      l = ImageStreamListener(
+        (info, _) {
+          completer.complete(info.image.clone());
+          stream.removeListener(l);
+        },
+        onError: (e, _) {
+          completer.completeError(e);
+          stream.removeListener(l);
+        },
+      );
       stream.addListener(l);
       final img = await completer.future.timeout(const Duration(seconds: 10));
       final data = await img.toByteData();
@@ -44,19 +52,35 @@ class Tints {
       // Weight each pixel by its saturation so the vivid parts win.
       double r = 0, g = 0, b = 0, wsum = 0;
       for (var i = 0; i + 3 < data.lengthInBytes; i += 4) {
-        final c = Color.fromARGB(255, data.getUint8(i), data.getUint8(i + 1), data.getUint8(i + 2));
+        final c = Color.fromARGB(
+          255,
+          data.getUint8(i),
+          data.getUint8(i + 1),
+          data.getUint8(i + 2),
+        );
         final hsl = HSLColor.fromColor(c);
-        final w = 0.05 + hsl.saturation * (1 - (hsl.lightness - 0.5).abs() * 1.6).clamp(0.0, 1.0);
+        final w =
+            0.05 +
+            hsl.saturation *
+                (1 - (hsl.lightness - 0.5).abs() * 1.6).clamp(0.0, 1.0);
         r += c.r * w;
         g += c.g * w;
         b += c.b * w;
         wsum += w;
       }
       if (wsum == 0) return null;
-      final avg = Color.from(alpha: 1, red: r / wsum, green: g / wsum, blue: b / wsum);
+      final avg = Color.from(
+        alpha: 1,
+        red: r / wsum,
+        green: g / wsum,
+        blue: b / wsum,
+      );
       final hsl = HSLColor.fromColor(avg);
       // Keep it in a band that reads on both themes.
-      return hsl.withSaturation((hsl.saturation * 1.25).clamp(0.35, 0.9)).withLightness(hsl.lightness.clamp(0.42, 0.6)).toColor();
+      return hsl
+          .withSaturation((hsl.saturation * 1.25).clamp(0.35, 0.9))
+          .withLightness(hsl.lightness.clamp(0.42, 0.6))
+          .toColor();
     } catch (_) {
       return null;
     }

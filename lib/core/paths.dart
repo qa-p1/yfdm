@@ -9,7 +9,10 @@ import 'package:path_provider/path_provider.dart';
 ///  - Desktop: ~/Downloads/yfdm
 Future<String> defaultDownloadDir() async {
   if (Platform.isAndroid) {
-    for (final candidate in ['/storage/emulated/0/Download/yfdm', '/sdcard/Download/yfdm']) {
+    for (final candidate in [
+      '/storage/emulated/0/Download/yfdm',
+      '/sdcard/Download/yfdm',
+    ]) {
       try {
         final d = Directory(candidate);
         d.createSync(recursive: true);
@@ -20,14 +23,23 @@ Future<String> defaultDownloadDir() async {
       } catch (_) {}
     }
     final ext = await getExternalStorageDirectory();
-    final d = Directory(p.join((ext ?? await getApplicationDocumentsDirectory()).path, 'Download'))..createSync(recursive: true);
+    final d = Directory(
+      p.join(
+        (ext ?? await getApplicationDocumentsDirectory()).path,
+        'Download',
+      ),
+    )..createSync(recursive: true);
     return d.path;
   }
   if (Platform.isIOS) {
     return (await getApplicationDocumentsDirectory()).path;
   }
   final dl = await getDownloadsDirectory();
-  final home = Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'] ?? '.';
-  final d = Directory(p.join(dl?.path ?? p.join(home, 'Downloads'), 'yfdm'))..createSync(recursive: true);
+  final home =
+      Platform.environment['HOME'] ??
+      Platform.environment['USERPROFILE'] ??
+      '.';
+  final d = Directory(p.join(dl?.path ?? p.join(home, 'Downloads'), 'yfdm'))
+    ..createSync(recursive: true);
   return d.path;
 }

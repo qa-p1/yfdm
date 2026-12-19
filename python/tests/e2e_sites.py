@@ -29,6 +29,10 @@ SITES = [
     ('Reddit', 'https://www.reddit.com/r/videos/comments/6rrwyj/that_small_heart_attack/', 'video'),
     ('X / Twitter', 'https://x.com/NASA/status/1852412340428644773', 'video'),
     ('TikTok', 'https://www.tiktok.com/@scout2015/video/6718335390845095173', 'video'),
+    ('Bilibili (joined)', 'https://www.bilibili.com/video/BV1bK411W797', 'video'),
+    ('Bilibili audio', 'https://www.bilibili.com/video/BV1bK411W797', 'audio'),
+    ('Twitch clip', 'https://clips.twitch.tv/FaintLightGullWholeWheat', 'video'),
+    ('Archive.org', 'https://archive.org/details/Cops1922', 'video'),
     ('Generic page', 'https://www.w3schools.com/html/html5_video.asp', 'video'),
     ('Direct file', 'https://www.w3schools.com/html/mov_bbb.mp4', 'video'),
 ]
@@ -81,7 +85,9 @@ def plan(info, want):
             return [part(a)], False, a.get('ext') or 'm4a'
         muxed = [f for f in fmts if has_audio(f)]
         return ([part(muxed[-1])], False, 'mp4') if muxed else None
-    small = lambda f: (f.get('height') or 0) <= 720
+    heights = sorted({f.get('height') or 0 for f in fmts if has_video(f)})
+    cap = next((h for h in heights if h >= 360), heights[-1] if heights else 0)
+    small = lambda f: (f.get('height') or 0) <= max(cap, 720)
     muxed = sorted([f for f in fmts if has_video(f) and has_audio(f) and small(f)], key=lambda f: (f.get('height') or 0, f.get('tbr') or 0))
     vonly = sorted([f for f in fmts if has_video(f) and not has_audio(f) and small(f) and f.get('ext') == 'mp4' and proto_kind(f) != 'hls'],
                    key=lambda f: (f.get('height') or 0, (f.get('vcodec') or '').startswith('avc'), f.get('tbr') or 0))
@@ -145,8 +151,9 @@ def main():
             fh.write('| Site | Result | Detail | Time |\n|---|---|---|---|\n')
             for n, s, d, t in rows:
                 fh.write(f'| {n} | {s} | {d} | {t:.1f}s |\n')
-    # YouTube is the bar: video (merged) and audio must work end to end.
-    core = [r for r in rows if r[0] in ('YouTube video', 'YouTube audio', 'Direct file')]
+    # Sites that block datacenter IPs (YouTube's bot check, logins) can't be the bar
+    # here; these must work: a stream, an audio site, a joined video, a direct file.
+    core = [r for r in rows if r[0] in ('TED (HLS)', 'SoundCloud', 'Bilibili (joined)', 'Direct file')]
     sys.exit(0 if all(r[1] == 'ok' for r in core) else 1)
 
 

@@ -7,7 +7,12 @@ import '../ui/home.dart';
 import 'theme.dart';
 
 class YfdmApp extends StatelessWidget {
-  const YfdmApp({super.key, required this.downloads, required this.prefs, required this.resolver});
+  const YfdmApp({
+    super.key,
+    required this.downloads,
+    required this.prefs,
+    required this.resolver,
+  });
   final Downloads downloads;
   final Prefs prefs;
   final Resolver resolver;

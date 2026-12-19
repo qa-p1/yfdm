@@ -23,24 +23,24 @@ class PartData {
   final List<String> segmentUrls;
 
   Map<String, Object?> toJson() => {
-        'kind': kind.name,
-        'url': url,
-        'headers': headers,
-        'size': sizeHint,
-        'ext': ext,
-        'init': initUrl,
-        'segments': segmentUrls,
-      };
+    'kind': kind.name,
+    'url': url,
+    'headers': headers,
+    'size': sizeHint,
+    'ext': ext,
+    'init': initUrl,
+    'segments': segmentUrls,
+  };
 
   factory PartData.fromJson(Map<String, Object?> j) => PartData(
-        kind: PartKindData.values.byName(j['kind'] as String),
-        url: j['url'] as String,
-        headers: (j['headers'] as Map? ?? {}).map((k, v) => MapEntry('$k', '$v')),
-        sizeHint: (j['size'] as num?)?.toInt(),
-        ext: j['ext'] as String? ?? 'bin',
-        initUrl: j['init'] as String?,
-        segmentUrls: (j['segments'] as List? ?? []).cast<String>(),
-      );
+    kind: PartKindData.values.byName(j['kind'] as String),
+    url: j['url'] as String,
+    headers: (j['headers'] as Map? ?? {}).map((k, v) => MapEntry('$k', '$v')),
+    sizeHint: (j['size'] as num?)?.toInt(),
+    ext: j['ext'] as String? ?? 'bin',
+    initUrl: j['init'] as String?,
+    segmentUrls: (j['segments'] as List? ?? []).cast<String>(),
+  );
 }
 
 /// How a choice gets downloaded.
@@ -50,18 +50,20 @@ sealed class Plan {
   Map<String, Object?> toJson();
 
   static Plan fromJson(Map<String, Object?> j) => switch (j['type']) {
-        'engine' => EnginePlan(
-            parts: (j['parts'] as List).map((p) => PartData.fromJson((p as Map).cast())).toList(),
-            mux: j['mux'] as bool? ?? false,
-            ext: j['ext'] as String,
-          ),
-        _ => YtdlpPlan(
-            pageUrl: j['page'] as String,
-            format: j['format'] as String,
-            ext: j['ext'] as String,
-            audioFormat: j['audio'] as String?,
-          ),
-      };
+    'engine' => EnginePlan(
+      parts: (j['parts'] as List)
+          .map((p) => PartData.fromJson((p as Map).cast()))
+          .toList(),
+      mux: j['mux'] as bool? ?? false,
+      ext: j['ext'] as String,
+    ),
+    _ => YtdlpPlan(
+      pageUrl: j['page'] as String,
+      format: j['format'] as String,
+      ext: j['ext'] as String,
+      audioFormat: j['audio'] as String?,
+    ),
+  };
 }
 
 /// Downloaded by the app's own engine (fast, resumable).
@@ -73,12 +75,22 @@ class EnginePlan extends Plan {
   final String ext;
 
   @override
-  Map<String, Object?> toJson() => {'type': 'engine', 'parts': parts.map((p) => p.toJson()).toList(), 'mux': mux, 'ext': ext};
+  Map<String, Object?> toJson() => {
+    'type': 'engine',
+    'parts': parts.map((p) => p.toJson()).toList(),
+    'mux': mux,
+    'ext': ext,
+  };
 }
 
 /// Downloaded through the extractor (for formats only it can fetch or convert).
 class YtdlpPlan extends Plan {
-  const YtdlpPlan({required this.pageUrl, required this.format, required this.ext, this.audioFormat});
+  const YtdlpPlan({
+    required this.pageUrl,
+    required this.format,
+    required this.ext,
+    this.audioFormat,
+  });
   final String pageUrl;
   final String format;
   final String? audioFormat;
@@ -86,7 +98,13 @@ class YtdlpPlan extends Plan {
   final String ext;
 
   @override
-  Map<String, Object?> toJson() => {'type': 'ytdlp', 'page': pageUrl, 'format': format, 'ext': ext, 'audio': audioFormat};
+  Map<String, Object?> toJson() => {
+    'type': 'ytdlp',
+    'page': pageUrl,
+    'format': format,
+    'ext': ext,
+    'audio': audioFormat,
+  };
 }
 
 enum ChoiceKind { video, audio, videoOnly, file, image, page }
@@ -123,7 +141,13 @@ class Choice {
 }
 
 class PlaylistEntry {
-  const PlaylistEntry({required this.title, required this.url, this.thumbnail, this.duration, this.uploader});
+  const PlaylistEntry({
+    required this.title,
+    required this.url,
+    this.thumbnail,
+    this.duration,
+    this.uploader,
+  });
   final String title;
   final String url;
   final String? thumbnail;
@@ -173,7 +197,8 @@ class LinkResult {
   final Issue? issue;
   final bool isLive;
 
-  bool get hasMedia => video.isNotEmpty || audio.isNotEmpty || videoOnly.isNotEmpty;
+  bool get hasMedia =>
+      video.isNotEmpty || audio.isNotEmpty || videoOnly.isNotEmpty;
 
   /// Every choice, for re-matching a stored download by key.
   Iterable<Choice> get allChoices sync* {
@@ -185,23 +210,29 @@ class LinkResult {
     if (page != null) yield page!;
   }
 
-  LinkResult copyWith({List<Choice>? files, List<Choice>? images, Choice? page, Issue? issue, String? thumbnail, String? title}) =>
-      LinkResult(
-        url: url,
-        kind: kind,
-        title: title ?? this.title,
-        site: site,
-        uploader: uploader,
-        thumbnail: thumbnail ?? this.thumbnail,
-        duration: duration,
-        video: video,
-        audio: audio,
-        videoOnly: videoOnly,
-        files: files ?? this.files,
-        images: images ?? this.images,
-        page: page ?? this.page,
-        entries: entries,
-        issue: issue ?? this.issue,
-        isLive: isLive,
-      );
+  LinkResult copyWith({
+    List<Choice>? files,
+    List<Choice>? images,
+    Choice? page,
+    Issue? issue,
+    String? thumbnail,
+    String? title,
+  }) => LinkResult(
+    url: url,
+    kind: kind,
+    title: title ?? this.title,
+    site: site,
+    uploader: uploader,
+    thumbnail: thumbnail ?? this.thumbnail,
+    duration: duration,
+    video: video,
+    audio: audio,
+    videoOnly: videoOnly,
+    files: files ?? this.files,
+    images: images ?? this.images,
+    page: page ?? this.page,
+    entries: entries,
+    issue: issue ?? this.issue,
+    isLive: isLive,
+  );
 }

@@ -5,7 +5,13 @@ import 'package:material_ui/material_ui.dart';
 /// The signature progress treatment: a tinted tide that rises across a
 /// surface, its leading edge a slow, gentle wave.
 class Tide extends StatefulWidget {
-  const Tide({super.key, required this.fraction, required this.color, this.active = true, this.child});
+  const Tide({
+    super.key,
+    required this.fraction,
+    required this.color,
+    this.active = true,
+    this.child,
+  });
 
   /// 0..1, or null while the size is unknown (a drifting band instead).
   final double? fraction;
@@ -18,7 +24,10 @@ class Tide extends StatefulWidget {
 }
 
 class _TideState extends State<Tide> with SingleTickerProviderStateMixin {
-  late final AnimationController _wave = AnimationController(vsync: this, duration: const Duration(milliseconds: 2600));
+  late final AnimationController _wave = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2600),
+  );
 
   @override
   void initState() {
@@ -33,7 +42,11 @@ class _TideState extends State<Tide> with SingleTickerProviderStateMixin {
   }
 
   void _sync() {
-    final reduce = WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.disableAnimations;
+    final reduce = WidgetsBinding
+        .instance
+        .platformDispatcher
+        .accessibilityFeatures
+        .disableAnimations;
     if (widget.active && !reduce) {
       if (!_wave.isAnimating) _wave.repeat();
     } else {
@@ -54,7 +67,11 @@ class _TideState extends State<Tide> with SingleTickerProviderStateMixin {
       duration: const Duration(milliseconds: 450),
       curve: Curves.easeOutCubic,
       builder: (context, f, child) => CustomPaint(
-        painter: _TidePainter(fraction: widget.fraction == null ? null : f.clamp(0, 1), color: widget.color, wave: _wave),
+        painter: _TidePainter(
+          fraction: widget.fraction == null ? null : f.clamp(0, 1),
+          color: widget.color,
+          wave: _wave,
+        ),
         child: child,
       ),
       child: widget.child,
@@ -63,7 +80,11 @@ class _TideState extends State<Tide> with SingleTickerProviderStateMixin {
 }
 
 class _TidePainter extends CustomPainter {
-  _TidePainter({required this.fraction, required this.color, required this.wave}) : super(repaint: wave);
+  _TidePainter({
+    required this.fraction,
+    required this.color,
+    required this.wave,
+  }) : super(repaint: wave);
   final double? fraction;
   final Color color;
   final Animation<double> wave;
@@ -77,7 +98,9 @@ class _TidePainter extends CustomPainter {
       final w = size.width * 0.35;
       final x = (t * (size.width + w)) - w;
       final rect = Rect.fromLTWH(x, 0, w, size.height);
-      paint.shader = LinearGradient(colors: [color.withValues(alpha: 0), color, color.withValues(alpha: 0)]).createShader(rect);
+      paint.shader = LinearGradient(
+        colors: [color.withValues(alpha: 0), color, color.withValues(alpha: 0)],
+      ).createShader(rect);
       canvas.drawRect(rect, paint);
       return;
     }
@@ -93,7 +116,9 @@ class _TidePainter extends CustomPainter {
     const steps = 24;
     for (var i = 0; i <= steps; i++) {
       final y = size.height * i / steps;
-      final x = edge + amp * math.sin((y / size.height * 2 * math.pi) + t * 2 * math.pi);
+      final x =
+          edge +
+          amp * math.sin((y / size.height * 2 * math.pi) + t * 2 * math.pi);
       path.lineTo(x, y);
     }
     path
@@ -103,5 +128,6 @@ class _TidePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_TidePainter old) => old.fraction != fraction || old.color != color;
+  bool shouldRepaint(_TidePainter old) =>
+      old.fraction != fraction || old.color != color;
 }

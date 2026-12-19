@@ -28,7 +28,10 @@ Future<void> main(List<String> args) async {
   final prefs = Prefs(File(p.join(support.path, 'prefs.json')));
   await prefs.load();
   final dir = prefs.downloadDir ?? await defaultDownloadDir();
-  final downloads = Downloads(storeFile: File(p.join(support.path, 'downloads.json')), downloadDir: dir);
+  final downloads = Downloads(
+    storeFile: File(p.join(support.path, 'downloads.json')),
+    downloadDir: dir,
+  );
   await downloads.load();
   await Intake.instance.start();
   // `yfdm <link>` from a terminal or a browser's "open with".

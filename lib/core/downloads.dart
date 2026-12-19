@@ -60,34 +60,44 @@ class DownloadItem {
   final DateTime created;
 
   double? get fraction => total > 0 ? (done / total).clamp(0, 1) : null;
-  bool get isActive => state == ItemState.running || state == ItemState.queued || state == ItemState.merging || state == ItemState.preparing;
-  bool get isMedia => kind == ChoiceKind.video || kind == ChoiceKind.videoOnly || kind == ChoiceKind.audio;
+  bool get isActive =>
+      state == ItemState.running ||
+      state == ItemState.queued ||
+      state == ItemState.merging ||
+      state == ItemState.preparing;
+  bool get isMedia =>
+      kind == ChoiceKind.video ||
+      kind == ChoiceKind.videoOnly ||
+      kind == ChoiceKind.audio;
 
   Map<String, Object?> toJson() => {
-        'id': id,
-        'title': title,
-        'source': sourceUrl,
-        'kind': kind.name,
-        'label': label,
-        'detail': detail,
-        'dir': dir,
-        'choice': choiceKey,
-        'plan': plan?.toJson(),
-        'thumb': thumbnail,
-        'site': site,
-        'state': state.name,
-        'done': done,
-        'total': total,
-        'path': path,
-        'error': errorKind,
-        'note': note,
-        'created': created.toIso8601String(),
-      };
+    'id': id,
+    'title': title,
+    'source': sourceUrl,
+    'kind': kind.name,
+    'label': label,
+    'detail': detail,
+    'dir': dir,
+    'choice': choiceKey,
+    'plan': plan?.toJson(),
+    'thumb': thumbnail,
+    'site': site,
+    'state': state.name,
+    'done': done,
+    'total': total,
+    'path': path,
+    'error': errorKind,
+    'note': note,
+    'created': created.toIso8601String(),
+  };
 
   factory DownloadItem.fromJson(Map<String, Object?> j) {
     var state = ItemState.values.byName(j['state'] as String? ?? 'paused');
     // Anything that was moving when the app closed waits for a tap.
-    if (state == ItemState.running || state == ItemState.queued || state == ItemState.merging || state == ItemState.preparing) {
+    if (state == ItemState.running ||
+        state == ItemState.queued ||
+        state == ItemState.merging ||
+        state == ItemState.preparing) {
       state = ItemState.paused;
     }
     return DownloadItem(
@@ -114,7 +124,11 @@ class DownloadItem {
 }
 
 class Downloads extends ChangeNotifier {
-  Downloads({required this.storeFile, required this.downloadDir, Resolver? resolver}) : resolver = resolver ?? Resolver();
+  Downloads({
+    required this.storeFile,
+    required this.downloadDir,
+    Resolver? resolver,
+  }) : resolver = resolver ?? Resolver();
 
   final File storeFile;
   String downloadDir;
@@ -201,10 +215,13 @@ class Downloads extends ChangeNotifier {
     _save();
   }
 
-  String _newId() => '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}${(_seq++).toRadixString(36)}';
+  String _newId() =>
+      '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}${(_seq++).toRadixString(36)}';
 
   String _stemFor(LinkResult r, Choice c) {
-    if (c.kind == ChoiceKind.file || c.kind == ChoiceKind.image || c.kind == ChoiceKind.page) {
+    if (c.kind == ChoiceKind.file ||
+        c.kind == ChoiceKind.image ||
+        c.kind == ChoiceKind.page) {
       return c.name ?? c.label;
     }
     final base = r.title ?? hostLabel(r.url);
@@ -226,7 +243,9 @@ class Downloads extends ChangeNotifier {
       dir: downloadDir,
       choiceKey: choice.key,
       plan: choice.plan,
-      thumbnail: choice.kind == ChoiceKind.image ? choice.url : result.thumbnail,
+      thumbnail: choice.kind == ChoiceKind.image
+          ? choice.url
+          : result.thumbnail,
       site: result.site,
       total: choice.size ?? 0,
     );
@@ -280,7 +299,8 @@ class Downloads extends ChangeNotifier {
     final all = r.allChoices.toList();
     final exact = all.where((c) => c.key == key).toList();
     if (exact.isNotEmpty) return exact.first;
-    if (kind == ChoiceKind.audio) return r.audio.isNotEmpty ? r.audio.first : null;
+    if (kind == ChoiceKind.audio)
+      return r.audio.isNotEmpty ? r.audio.first : null;
     // Closest video quality at or below what was asked, else the best there is.
     final want = int.tryParse((key ?? '').split(':').last) ?? 1080;
     final under = r.video.where((c) => (c.height ?? 0) <= want).toList();
@@ -335,19 +355,25 @@ class Downloads extends ChangeNotifier {
             ext: plan.ext,
             mux: plan.mux,
             parts: plan.parts
-                .map((x) => rt.PartSpec(
-                      kind: switch (x.kind) {
-                        PartKindData.http => rt.PartKind.http,
-                        PartKindData.hls => rt.PartKind.hls,
-                        PartKindData.segments => rt.PartKind.segments,
-                      },
-                      url: x.url,
-                      headers: x.headers.entries.map((e) => (e.key, e.value)).toList(),
-                      sizeHint: x.sizeHint == null ? null : BigInt.from(x.sizeHint!),
-                      ext: x.ext,
-                      initUrl: x.initUrl,
-                      segmentUrls: x.segmentUrls,
-                    ))
+                .map(
+                  (x) => rt.PartSpec(
+                    kind: switch (x.kind) {
+                      PartKindData.http => rt.PartKind.http,
+                      PartKindData.hls => rt.PartKind.hls,
+                      PartKindData.segments => rt.PartKind.segments,
+                    },
+                    url: x.url,
+                    headers: x.headers.entries
+                        .map((e) => (e.key, e.value))
+                        .toList(),
+                    sizeHint: x.sizeHint == null
+                        ? null
+                        : BigInt.from(x.sizeHint!),
+                    ext: x.ext,
+                    initUrl: x.initUrl,
+                    segmentUrls: x.segmentUrls,
+                  ),
+                )
                 .toList(),
           ),
         );
@@ -381,7 +407,8 @@ class Downloads extends ChangeNotifier {
         ..state = ItemState.done
         ..path = path
         ..speed = 0;
-      if (File(path).existsSync()) item.done = item.total = File(path).lengthSync();
+      if (File(path).existsSync())
+        item.done = item.total = File(path).lengthSync();
     } catch (e) {
       if (item.state != ItemState.paused) {
         item
@@ -414,7 +441,9 @@ class Downloads extends ChangeNotifier {
   void retry(String id) {
     final item = byId(id);
     if (item == null) return;
-    if (item.errorKind == 'expired' || item.errorKind == 'resolve' || item.plan == null) {
+    if (item.errorKind == 'expired' ||
+        item.errorKind == 'resolve' ||
+        item.plan == null) {
       item.note = null;
       _refreshAndRestart(item);
     } else {
@@ -447,9 +476,12 @@ class Downloads extends ChangeNotifier {
   int get activeCount => items.where((i) => i.isActive).length;
 
   /// Combined speed of everything running.
-  double get totalSpeed => items.fold(0, (s, i) => s + (i.state == ItemState.running ? i.speed : 0));
+  double get totalSpeed =>
+      items.fold(0, (s, i) => s + (i.state == ItemState.running ? i.speed : 0));
 
-  bool fileExists(DownloadItem i) => i.path != null && File(i.path!).existsSync();
+  bool fileExists(DownloadItem i) =>
+      i.path != null && File(i.path!).existsSync();
 
-  String displayName(DownloadItem i) => i.path == null ? i.title : p.basename(i.path!);
+  String displayName(DownloadItem i) =>
+      i.path == null ? i.title : p.basename(i.path!);
 }

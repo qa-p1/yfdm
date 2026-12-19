@@ -2,12 +2,14 @@
 #![cfg(test)]
 
 use bytes::Bytes;
-use http_body_util::Full;
+use http_body_util::{combinators::BoxBody, BodyExt, Full, StreamBody};
+use hyper::body::Frame;
 use hyper::{body::Incoming, Request, Response};
 use hyper_util::rt::TokioIo;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use futures::StreamExt;
 
 #[derive(Clone, Default)]
 pub struct Behavior {
@@ -16,6 +18,26 @@ pub struct Behavior {
     /// Fail (500) every n-th request after the first.
     pub fail_every: usize,
     pub status: Option<u16>,
+    /// Send bodies in 64 KB pieces with this many ms between them.
+    pub drip_ms: u64,
+}
+
+type Body = BoxBody<Bytes, std::convert::Infallible>;
+
+fn full(b: Bytes) -> Body {
+    BodyExt::boxed(Full::new(b))
+}
+
+fn body_of(b: Bytes, drip_ms: u64) -> Body {
+    if drip_ms == 0 {
+        return full(b);
+    }
+    let pieces: Vec<Bytes> = b.chunks(64 * 1024).map(Bytes::copy_from_slice).collect();
+    let s = futures::stream::iter(pieces).then(move |p| async move {
+        tokio::time::sleep(std::time::Duration::from_millis(drip_ms)).await;
+        Ok::<_, std::convert::Infallible>(Frame::data(p))
+    });
+    BodyExt::boxed(StreamBody::new(s))
 }
 
 pub struct Server {
@@ -71,20 +93,20 @@ async fn handle(
     routes: &HashMap<String, (Vec<u8>, String)>,
     hits: &AtomicUsize,
     b: &Behavior,
-) -> Response<Full<Bytes>> {
+) -> Response<Body> {
     let n = hits.fetch_add(1, Ordering::SeqCst) + 1;
     if b.delay_ms > 0 {
         tokio::time::sleep(std::time::Duration::from_millis(b.delay_ms)).await;
     }
     if let Some(s) = b.status {
-        return Response::builder().status(s).body(Full::new(Bytes::new())).unwrap();
+        return Response::builder().status(s).body(full(Bytes::new())).unwrap();
     }
     if b.fail_every > 0 && n > 1 && n % b.fail_every == 0 {
-        return Response::builder().status(500).body(Full::new(Bytes::new())).unwrap();
+        return Response::builder().status(500).body(full(Bytes::new())).unwrap();
     }
     let path = req.uri().path().to_string();
     let Some((body, ctype)) = routes.get(&path).or_else(|| routes.get("*")) else {
-        return Response::builder().status(404).body(Full::new(Bytes::new())).unwrap();
+        return Response::builder().status(404).body(full(Bytes::new())).unwrap();
     };
     let range = req.headers().get("range").and_then(|v| v.to_str().ok()).map(str::to_string);
     if let (Some(r), false) = (range, b.no_ranges) {
@@ -97,12 +119,12 @@ async fn handle(
             .header("content-type", ctype.as_str())
             .header("content-range", format!("bytes {}-{}/{}", start, end, body.len()))
             .header("accept-ranges", "bytes")
-            .body(Full::new(Bytes::copy_from_slice(&body[start..=end])))
+            .body(body_of(Bytes::copy_from_slice(&body[start..=end]), b.drip_ms))
             .unwrap();
     }
     Response::builder()
         .status(200)
         .header("content-type", ctype.as_str())
-        .body(Full::new(Bytes::copy_from_slice(body)))
+        .body(body_of(Bytes::copy_from_slice(body), b.drip_ms))
         .unwrap()
 }

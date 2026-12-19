@@ -2,6 +2,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+
 import 'icons.dart';
 
 import '../app/theme.dart';
@@ -62,7 +63,10 @@ class _PressState extends State<Press> {
               duration: const Duration(milliseconds: 120),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(widget.radius),
-                border: Border.all(color: _focus ? p.accent : Colors.transparent, width: 2),
+                border: Border.all(
+                  color: _focus ? p.accent : Colors.transparent,
+                  width: 2,
+                ),
               ),
               child: widget.child,
             ),
@@ -75,7 +79,13 @@ class _PressState extends State<Press> {
 
 /// The one loud button on a screen.
 class PrimaryButton extends StatelessWidget {
-  const PrimaryButton({super.key, required this.label, this.trailing, this.onTap, this.icon});
+  const PrimaryButton({
+    super.key,
+    required this.label,
+    this.trailing,
+    this.onTap,
+    this.icon,
+  });
   final String label;
   final String? trailing;
   final VoidCallback? onTap;
@@ -95,10 +105,29 @@ class PrimaryButton extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 22),
           child: Row(
             children: [
-              if (icon != null) ...[Icon(icon, size: 20, color: p.onAccent), const SizedBox(width: 10)],
-              Expanded(child: Text(label, style: Type.bodyStrong.copyWith(color: enabled ? p.onAccent : p.inkFaint, fontSize: 16))),
+              if (icon != null) ...[
+                Icon(icon, size: 20, color: p.onAccent),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: Text(
+                  label,
+                  style: Type.bodyStrong.copyWith(
+                    color: enabled ? p.onAccent : p.inkFaint,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
               if (trailing != null)
-                Text(trailing!, style: Type.numberSmall.copyWith(color: (enabled ? p.onAccent : p.inkFaint).withValues(alpha: 0.8), fontSize: 14)),
+                Text(
+                  trailing!,
+                  style: Type.numberSmall.copyWith(
+                    color: (enabled ? p.onAccent : p.inkFaint).withValues(
+                      alpha: 0.8,
+                    ),
+                    fontSize: 14,
+                  ),
+                ),
             ],
           ),
         ),
@@ -108,7 +137,13 @@ class PrimaryButton extends StatelessWidget {
 }
 
 class QuietButton extends StatelessWidget {
-  const QuietButton({super.key, required this.label, this.onTap, this.icon, this.expand = true});
+  const QuietButton({
+    super.key,
+    required this.label,
+    this.onTap,
+    this.icon,
+    this.expand = true,
+  });
   final String label;
   final VoidCallback? onTap;
   final IconData? icon;
@@ -121,7 +156,10 @@ class QuietButton extends StatelessWidget {
       mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        if (icon != null) ...[Icon(icon, size: 18, color: p.ink), const SizedBox(width: 8)],
+        if (icon != null) ...[
+          Icon(icon, size: 18, color: p.ink),
+          const SizedBox(width: 8),
+        ],
         Text(label, style: Type.bodyStrong.copyWith(color: p.ink)),
       ],
     );
@@ -129,13 +167,26 @@ class QuietButton extends StatelessWidget {
       onTap: onTap,
       radius: 16,
       color: p.raised,
-      child: SizedBox(height: 50, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 18), child: content)),
+      child: SizedBox(
+        height: 50,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          child: content,
+        ),
+      ),
     );
   }
 }
 
 class RoundIconButton extends StatelessWidget {
-  const RoundIconButton({super.key, required this.icon, required this.tooltip, this.onTap, this.filled = false, this.size = 40});
+  const RoundIconButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    this.onTap,
+    this.filled = false,
+    this.size = 40,
+  });
   final IconData icon;
   final String tooltip;
   final VoidCallback? onTap;
@@ -155,7 +206,11 @@ class RoundIconButton extends StatelessWidget {
         child: SizedBox(
           width: size,
           height: size,
-          child: Icon(icon, size: size * 0.46, color: filled ? p.onAccent : p.ink),
+          child: Icon(
+            icon,
+            size: size * 0.46,
+            color: filled ? p.onAccent : p.ink,
+          ),
         ),
       ),
     );
@@ -164,7 +219,13 @@ class RoundIconButton extends StatelessWidget {
 
 /// A sliding segmented control (Video / Audio / Video only).
 class Segmented<T> extends StatelessWidget {
-  const Segmented({super.key, required this.values, required this.labels, required this.value, required this.onChanged});
+  const Segmented({
+    super.key,
+    required this.values,
+    required this.labels,
+    required this.value,
+    required this.onChanged,
+  });
   final List<T> values;
   final List<String> labels;
   final T value;
@@ -177,51 +238,65 @@ class Segmented<T> extends StatelessWidget {
     return Container(
       height: 46,
       padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(color: p.raised, borderRadius: BorderRadius.circular(15)),
-      child: LayoutBuilder(builder: (context, c) {
-        final w = c.maxWidth / values.length;
-        return Stack(
-          children: [
-            AnimatedPositioned(
-              duration: const Duration(milliseconds: 260),
-              curve: Curves.easeOutBack,
-              left: w * index,
-              top: 0,
-              bottom: 0,
-              width: w,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: p.surface,
-                  borderRadius: BorderRadius.circular(11),
-                  boxShadow: [BoxShadow(color: p.ink.withValues(alpha: 0.08), blurRadius: 10, offset: const Offset(0, 2))],
+      decoration: BoxDecoration(
+        color: p.raised,
+        borderRadius: BorderRadius.circular(15),
+      ),
+      child: LayoutBuilder(
+        builder: (context, c) {
+          final w = c.maxWidth / values.length;
+          return Stack(
+            children: [
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 260),
+                curve: Curves.easeOutBack,
+                left: w * index,
+                top: 0,
+                bottom: 0,
+                width: w,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(11),
+                    boxShadow: [
+                      BoxShadow(
+                        color: p.ink.withValues(alpha: 0.08),
+                        blurRadius: 10,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            Row(
-              children: [
-                for (var i = 0; i < values.length; i++)
-                  Expanded(
-                    child: Semantics(
-                      selected: i == index,
-                      button: true,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => onChanged(values[i]),
-                        child: Center(
-                          child: AnimatedDefaultTextStyle(
-                            duration: const Duration(milliseconds: 180),
-                            style: Type.bodyStrong.copyWith(fontSize: 14, color: i == index ? p.ink : p.inkSoft),
-                            child: Text(labels[i]),
+              Row(
+                children: [
+                  for (var i = 0; i < values.length; i++)
+                    Expanded(
+                      child: Semantics(
+                        selected: i == index,
+                        button: true,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => onChanged(values[i]),
+                          child: Center(
+                            child: AnimatedDefaultTextStyle(
+                              duration: const Duration(milliseconds: 180),
+                              style: Type.bodyStrong.copyWith(
+                                fontSize: 14,
+                                color: i == index ? p.ink : p.inkSoft,
+                              ),
+                              child: Text(labels[i]),
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-              ],
-            ),
-          ],
-        );
-      }),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -240,19 +315,41 @@ IconData iconFor(ChoiceKind k, {String? ext}) {
       return PhosphorIconsRegular.browser;
     case ChoiceKind.file:
       final e = (ext ?? '').toLowerCase();
-      if (const ['zip', 'rar', '7z', 'tar', 'gz', 'xz'].contains(e)) return PhosphorIconsRegular.fileZip;
+      if (const ['zip', 'rar', '7z', 'tar', 'gz', 'xz'].contains(e))
+        return PhosphorIconsRegular.fileZip;
       if (e == 'pdf') return PhosphorIconsRegular.filePdf;
-      if (const ['mp4', 'mkv', 'mov', 'webm'].contains(e)) return PhosphorIconsRegular.filmStrip;
-      if (const ['mp3', 'm4a', 'flac', 'wav', 'ogg', 'opus'].contains(e)) return PhosphorIconsRegular.waveform;
-      if (const ['jpg', 'jpeg', 'png', 'gif', 'webp'].contains(e)) return PhosphorIconsRegular.image;
-      if (const ['apk', 'exe', 'msi', 'dmg', 'deb', 'rpm', 'appimage', 'ipa'].contains(e)) return PhosphorIconsRegular.package;
+      if (const ['mp4', 'mkv', 'mov', 'webm'].contains(e))
+        return PhosphorIconsRegular.filmStrip;
+      if (const ['mp3', 'm4a', 'flac', 'wav', 'ogg', 'opus'].contains(e))
+        return PhosphorIconsRegular.waveform;
+      if (const ['jpg', 'jpeg', 'png', 'gif', 'webp'].contains(e))
+        return PhosphorIconsRegular.image;
+      if (const [
+        'apk',
+        'exe',
+        'msi',
+        'dmg',
+        'deb',
+        'rpm',
+        'appimage',
+        'ipa',
+      ].contains(e))
+        return PhosphorIconsRegular.package;
       return PhosphorIconsRegular.file;
   }
 }
 
 /// Artwork with a calm placeholder and a soft fade-in.
 class Artwork extends StatelessWidget {
-  const Artwork({super.key, this.url, required this.icon, this.radius = 16, this.size, this.iconSize = 22, this.fit = BoxFit.cover});
+  const Artwork({
+    super.key,
+    this.url,
+    required this.icon,
+    this.radius = 16,
+    this.size,
+    this.iconSize = 22,
+    this.fit = BoxFit.cover,
+  });
   final String? url;
   final IconData icon;
   final double radius;
@@ -278,17 +375,28 @@ class Artwork extends StatelessWidget {
         child: url == null || url!.isEmpty
             ? placeholder
             : Image(
-                image: ResizeImage.resizeIfNeeded(size == null ? 960 : (size! * 3).round(), null, artworkImage(url!)),
+                image: ResizeImage.resizeIfNeeded(
+                  size == null ? 960 : (size! * 3).round(),
+                  null,
+                  artworkImage(url!),
+                ),
                 fit: fit,
                 width: size,
                 height: size,
                 errorBuilder: (context, e, s) => placeholder,
                 frameBuilder: (context, child, frame, sync) => sync
                     ? child
-                    : Stack(fit: StackFit.passthrough, children: [
-                        placeholder,
-                        AnimatedOpacity(opacity: frame == null ? 0 : 1, duration: const Duration(milliseconds: 280), child: child),
-                      ]),
+                    : Stack(
+                        fit: StackFit.passthrough,
+                        children: [
+                          placeholder,
+                          AnimatedOpacity(
+                            opacity: frame == null ? 0 : 1,
+                            duration: const Duration(milliseconds: 280),
+                            child: child,
+                          ),
+                        ],
+                      ),
               ),
       ),
     );
