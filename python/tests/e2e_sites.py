@@ -152,8 +152,9 @@ def main():
             for n, s, d, t in rows:
                 fh.write(f'| {n} | {s} | {d} | {t:.1f}s |\n')
     # Sites that block datacenter IPs (YouTube's bot check, logins) can't be the bar
-    # here; these must work: a stream, an audio site, a joined video, a direct file.
-    core = [r for r in rows if r[0] in ('TED (HLS)', 'SoundCloud', 'Bilibili (joined)', 'Direct file')]
+    # here; these must work: a stream, an audio site, a clip, a direct file.
+    # (Joining video + audio is checked separately by tool/join_check.sh.)
+    core = [r for r in rows if r[0] in ('TED (HLS)', 'SoundCloud', 'Twitch clip', 'Direct file')]
     sys.exit(0 if all(r[1] == 'ok' for r in core) else 1)
 
 
