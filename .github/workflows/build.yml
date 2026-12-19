@@ -143,7 +143,7 @@ jobs:
           hdiutil create -volname yfdm -srcfolder dmg -ov -format UDZO yfdm-macos.dmg
       - name: Smoke test the release build
         run: |
-          YFDM_SELFTEST=$RUNNER_TEMP/selftest.json timeout 300 build/macos/Build/Products/Release/yfdm.app/Contents/MacOS/yfdm || code=$?
+          YFDM_SELFTEST=$RUNNER_TEMP/selftest.json perl -e 'alarm 300; exec @ARGV' build/macos/Build/Products/Release/yfdm.app/Contents/MacOS/yfdm || code=$?
           cat $RUNNER_TEMP/selftest.json || true
           exit ${code:-0}
       - uses: actions/upload-artifact@v4
