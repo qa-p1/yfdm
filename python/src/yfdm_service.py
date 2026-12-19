@@ -355,10 +355,30 @@ def _pick(d: dict, keys) -> dict:
 def _headers(fmt: dict, info: dict) -> dict:
     headers = dict(info.get('http_headers') or {})
     headers.update(fmt.get('http_headers') or {})
-    cookies = fmt.get('cookies') or info.get('cookies')
+    cookies = cookie_header(fmt.get('cookies') or info.get('cookies'))
     if cookies and 'Cookie' not in headers:
         headers['Cookie'] = cookies
     return headers
+
+
+_COOKIE_ATTRS = {'domain', 'path', 'secure', 'expires', 'version', 'httponly', 'max-age', 'samesite'}
+
+
+def cookie_header(value: str | None) -> str | None:
+    """yt-dlp lists cookies with their attributes ("a=1; Domain=.x.com; Path=/");
+    a request wants just the pairs ("a=1; b=2")."""
+    if not value:
+        return None
+    pairs = []
+    for part in value.split(';'):
+        part = part.strip()
+        if not part:
+            continue
+        name = part.split('=', 1)[0].strip()
+        if name.lower() in _COOKIE_ATTRS:
+            continue
+        pairs.append(part)
+    return '; '.join(pairs) or None
 
 
 def _best_thumbnail(info: dict) -> str | None:

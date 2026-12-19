@@ -28,6 +28,12 @@ android {
         versionName = flutter.versionName
     }
 
+    // Release lint crashes inside a plugin's Kotlin analysis; the app is linted in CI instead.
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.

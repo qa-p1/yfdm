@@ -34,11 +34,16 @@ class ShareViewController: UIViewController {
         extensionContext?.completeRequest(returningItems: nil)
     }
 
+    /// Extensions can't call UIApplication.open directly; find the app in the
+    /// responder chain and send it the same message.
     @MainActor private func openApp(_ url: URL) {
+        typealias OpenFn = @convention(c) (AnyObject, Selector, URL, NSDictionary, AnyObject?) -> Void
+        let selector = NSSelectorFromString("openURL:options:completionHandler:")
         var responder: UIResponder? = self
         while let r = responder {
-            if let app = r as? UIApplication {
-                app.open(url, options: [:], completionHandler: nil)
+            if r.isKind(of: UIApplication.self), r.responds(to: selector) {
+                let fn = unsafeBitCast(r.method(for: selector), to: OpenFn.self)
+                fn(r, selector, url, NSDictionary(), nil)
                 return
             }
             responder = r.next

@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'app/app.dart';
+import 'core/background.dart';
 import 'core/cookies.dart';
 import 'core/downloads.dart';
 import 'core/extractor.dart';
@@ -40,6 +41,7 @@ Future<void> main(List<String> args) async {
     downloadDir: dir,
   );
   await downloads.load();
+  Background(downloads).start();
   await Intake.instance.start();
   // `yfdm <link>` from a terminal or a browser's "open with".
   for (final a in args) {

@@ -85,6 +85,11 @@ class ServiceTest(unittest.TestCase):
         t.join(5)
         self.assertEqual(bridge_holder['out'], '2')
 
+    def test_cookie_header_drops_attributes(self):
+        v = 'tt_chain_token=abc; Domain=.tiktok.com; Path=/; Secure; Expires=1800000000; ttwid=1%7Cx; Domain=.tiktok.com; Path=/'
+        self.assertEqual(yfdm_service.cookie_header(v), 'tt_chain_token=abc; ttwid=1%7Cx')
+        self.assertIsNone(yfdm_service.cookie_header(''))
+
     def test_bad_token_closes(self):
         a, b = socket.socketpair()
         threading.Thread(target=yfdm_service.serve_connection, args=(b, 'tok', self.svc), daemon=True).start()

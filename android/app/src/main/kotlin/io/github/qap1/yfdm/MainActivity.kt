@@ -39,6 +39,18 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "yfdm/background").setMethodCallHandler { call, result ->
+            if (call.method == "active") {
+                val count = call.argument<Int>("count") ?: 0
+                DownloadService.update(this, count, call.argument<String>("text") ?: "Downloading")
+                if (count > 0 && Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 8)
+                }
+                result.success(null)
+            } else result.notImplemented()
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "yfdm/cookies").setMethodCallHandler { call, result ->
             val url = call.argument<String>("url")
             if (call.method == "get" && url != null) result.success(cookiesFor(url)) else result.notImplemented()
