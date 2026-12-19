@@ -58,8 +58,9 @@ class Fmt {
     if (a == null &&
         vcodec != null &&
         vcodec != 'none' &&
-        (j['protocol'] == 'http_dash_segments'))
+        (j['protocol'] == 'http_dash_segments')) {
       return false;
+    }
     return true;
   }
 

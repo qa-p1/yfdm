@@ -315,15 +315,19 @@ IconData iconFor(ChoiceKind k, {String? ext}) {
       return PhosphorIconsRegular.browser;
     case ChoiceKind.file:
       final e = (ext ?? '').toLowerCase();
-      if (const ['zip', 'rar', '7z', 'tar', 'gz', 'xz'].contains(e))
+      if (const ['zip', 'rar', '7z', 'tar', 'gz', 'xz'].contains(e)) {
         return PhosphorIconsRegular.fileZip;
+      }
       if (e == 'pdf') return PhosphorIconsRegular.filePdf;
-      if (const ['mp4', 'mkv', 'mov', 'webm'].contains(e))
+      if (const ['mp4', 'mkv', 'mov', 'webm'].contains(e)) {
         return PhosphorIconsRegular.filmStrip;
-      if (const ['mp3', 'm4a', 'flac', 'wav', 'ogg', 'opus'].contains(e))
+      }
+      if (const ['mp3', 'm4a', 'flac', 'wav', 'ogg', 'opus'].contains(e)) {
         return PhosphorIconsRegular.waveform;
-      if (const ['jpg', 'jpeg', 'png', 'gif', 'webp'].contains(e))
+      }
+      if (const ['jpg', 'jpeg', 'png', 'gif', 'webp'].contains(e)) {
         return PhosphorIconsRegular.image;
+      }
       if (const [
         'apk',
         'exe',
@@ -333,8 +337,9 @@ IconData iconFor(ChoiceKind k, {String? ext}) {
         'rpm',
         'appimage',
         'ipa',
-      ].contains(e))
+      ].contains(e)) {
         return PhosphorIconsRegular.package;
+      }
       return PhosphorIconsRegular.file;
   }
 }

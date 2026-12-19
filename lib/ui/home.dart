@@ -115,7 +115,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       _dismissedClip = url;
       _clipUrl = null;
     });
-    showLinkSheet(context, url: url, downloads: dl, resolver: widget.resolver);
+    showLinkSheet(
+      context,
+      url: url,
+      downloads: dl,
+      resolver: widget.resolver,
+      prefs: widget.prefs,
+    );
   }
 
   void _toast(String text) {
@@ -155,8 +161,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       return;
     }
     final r = await OpenFilex.open(i.path!);
-    if (r.type != ResultType.done && mounted)
+    if (r.type != ResultType.done && mounted) {
       _toast('No app here can open this file');
+    }
   }
 
   Future<void> _reveal(DownloadItem i) async {
@@ -172,8 +179,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   Future<void> _saveToPhotos(DownloadItem i) async {
     try {
-      if (!await Gal.hasPermission(toAlbum: true))
+      if (!await Gal.hasPermission(toAlbum: true)) {
         await Gal.requestPermission(toAlbum: true);
+      }
       if (i.kind == ChoiceKind.image) {
         await Gal.putImage(i.path!, album: 'yfdm');
       } else {

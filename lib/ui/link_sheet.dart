@@ -7,11 +7,14 @@ import 'icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app/theme.dart';
+import '../core/cookies.dart';
 import '../core/downloads.dart';
 import '../core/models.dart';
+import '../core/prefs.dart';
 import '../core/resolver.dart';
 import 'fmt.dart' as fmt;
 import 'kit.dart';
+import 'sign_in.dart';
 
 /// Open the sheet that turns a link into choices.
 Future<void> showLinkSheet(
@@ -19,8 +22,14 @@ Future<void> showLinkSheet(
   required String url,
   required Downloads downloads,
   required Resolver resolver,
+  required Prefs prefs,
 }) {
-  final child = LinkSheet(url: url, downloads: downloads, resolver: resolver);
+  final child = LinkSheet(
+    url: url,
+    downloads: downloads,
+    resolver: resolver,
+    prefs: prefs,
+  );
   if (isWide(context)) {
     return showDialog(
       context: context,
@@ -62,10 +71,12 @@ class LinkSheet extends StatefulWidget {
     required this.url,
     required this.downloads,
     required this.resolver,
+    required this.prefs,
   });
   final String url;
   final Downloads downloads;
   final Resolver resolver;
+  final Prefs prefs;
 
   @override
   State<LinkSheet> createState() => _LinkSheetState();
@@ -119,6 +130,24 @@ class _LinkSheetState extends State<LinkSheet> {
     final good = list.where((c) => (c.height ?? 0) <= 1080).toList();
     return good.isNotEmpty ? good.first : list.first;
   }
+
+  Future<void> _signIn() async {
+    final ok = await signInFor(
+      context,
+      _result!.url,
+      signIns: SignIns.instance,
+      prefs: widget.prefs,
+    );
+    if (ok && mounted) _load();
+  }
+
+  Widget _signInButton(LinkResult r) => PrimaryButton(
+    icon: PhosphorIconsRegular.lockKey,
+    label: SignIns.inAppBrowser
+        ? 'Sign in to ${hostLabel(r.url)}'
+        : 'Use my browser\'s sign-in',
+    onTap: _signIn,
+  );
 
   void _start(Choice c) {
     widget.downloads.add(_result!, c);
@@ -389,6 +418,10 @@ class _LinkSheetState extends State<LinkSheet> {
         _Header(result: r, compact: r.thumbnail == null),
         const SizedBox(height: 16),
         _IssueCard(issue: r.issue ?? Issue.nothingFound, url: r.url),
+        if (r.issue == Issue.signIn) ...[
+          const SizedBox(height: 12),
+          _signInButton(r),
+        ],
         if (r.images.isNotEmpty) ...[
           const SizedBox(height: 22),
           Row(
@@ -522,11 +555,20 @@ class _LinkSheetState extends State<LinkSheet> {
           large: true,
         ),
         const SizedBox(height: 18),
-        PrimaryButton(
-          icon: PhosphorIconsBold.arrowClockwise,
-          label: 'Try again',
-          onTap: _load,
-        ),
+        if (r.issue == Issue.signIn) ...[
+          _signInButton(r),
+          const SizedBox(height: 10),
+          QuietButton(
+            label: 'Try again',
+            icon: PhosphorIconsBold.arrowClockwise,
+            onTap: _load,
+          ),
+        ] else
+          PrimaryButton(
+            icon: PhosphorIconsBold.arrowClockwise,
+            label: 'Try again',
+            onTap: _load,
+          ),
         const SizedBox(height: 10),
         QuietButton(
           label: 'Open in browser',

@@ -36,8 +36,9 @@ String? extractUrl(String text) {
   final parsed = Uri.tryParse(u);
   if (parsed == null ||
       parsed.host.isEmpty ||
-      !parsed.host.contains('.') && parsed.host != 'localhost')
+      !parsed.host.contains('.') && parsed.host != 'localhost') {
     return null;
+  }
   return u;
 }
 

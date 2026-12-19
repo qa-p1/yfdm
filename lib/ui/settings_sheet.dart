@@ -5,7 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import 'icons.dart';
 
 import '../app/theme.dart';
+import '../core/cookies.dart';
 import '../core/downloads.dart';
+import '../core/extractor.dart';
 import '../core/prefs.dart';
 import 'kit.dart';
 
@@ -125,6 +127,53 @@ class _Settings extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (SignIns.instance.cookieFile != null ||
+                    prefs.browser != null) ...[
+                  const SizedBox(height: 22),
+                  Text(
+                    'Sign-ins',
+                    style: Type.caption.copyWith(color: p.inkSoft),
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+                    decoration: BoxDecoration(
+                      color: p.raised,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          PhosphorIconsRegular.lockKey,
+                          size: 20,
+                          color: p.accent,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            prefs.browser != null
+                                ? 'Using your ${prefs.browser![0].toUpperCase()}${prefs.browser!.substring(1)} sign-ins'
+                                : 'Signed in to some sites',
+                            style: Type.caption.copyWith(color: p.ink),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            SignIns.instance.forget();
+                            Extractor.instance
+                              ..cookieFile = null
+                              ..browser = null;
+                            prefs.setBrowser(null);
+                          },
+                          child: Text(
+                            'Forget',
+                            style: Type.bodyStrong.copyWith(color: p.warn),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 22),
                 Text(
                   'yfdm 1.0',

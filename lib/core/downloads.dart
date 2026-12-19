@@ -299,8 +299,9 @@ class Downloads extends ChangeNotifier {
     final all = r.allChoices.toList();
     final exact = all.where((c) => c.key == key).toList();
     if (exact.isNotEmpty) return exact.first;
-    if (kind == ChoiceKind.audio)
+    if (kind == ChoiceKind.audio) {
       return r.audio.isNotEmpty ? r.audio.first : null;
+    }
     // Closest video quality at or below what was asked, else the best there is.
     final want = int.tryParse((key ?? '').split(':').last) ?? 1080;
     final under = r.video.where((c) => (c.height ?? 0) <= want).toList();
@@ -407,8 +408,9 @@ class Downloads extends ChangeNotifier {
         ..state = ItemState.done
         ..path = path
         ..speed = 0;
-      if (File(path).existsSync())
+      if (File(path).existsSync()) {
         item.done = item.total = File(path).lengthSync();
+      }
     } catch (e) {
       if (item.state != ItemState.paused) {
         item

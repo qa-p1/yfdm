@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'app/app.dart';
+import 'core/cookies.dart';
 import 'core/downloads.dart';
 import 'core/extractor.dart';
 import 'core/intake.dart';
@@ -27,6 +28,12 @@ Future<void> main(List<String> args) async {
 
   final prefs = Prefs(File(p.join(support.path, 'prefs.json')));
   await prefs.load();
+  final signIns = SignIns.instance = SignIns(
+    File(p.join(support.path, 'sign-ins.txt')),
+  )..browser = prefs.browser;
+  Extractor.instance
+    ..cookieFile = signIns.cookieFile
+    ..browser = prefs.browser;
   final dir = prefs.downloadDir ?? await defaultDownloadDir();
   final downloads = Downloads(
     storeFile: File(p.join(support.path, 'downloads.json')),

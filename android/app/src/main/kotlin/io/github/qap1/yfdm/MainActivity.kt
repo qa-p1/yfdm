@@ -3,6 +3,8 @@ package io.github.qap1.yfdm
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.webkit.CookieManager
 import android.os.Build
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
@@ -37,6 +39,30 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "yfdm/cookies").setMethodCallHandler { call, result ->
+            val url = call.argument<String>("url")
+            if (call.method == "get" && url != null) result.success(cookiesFor(url)) else result.notImplemented()
+        }
+    }
+
+    /** Cookies the in-app sign-in browser holds for a site, for the extractor. */
+    private fun cookiesFor(url: String): List<Map<String, Any?>> {
+        val cm = CookieManager.getInstance()
+        cm.flush()
+        val host = Uri.parse(url).host ?: return emptyList()
+        val labels = host.split('.')
+        val site = if (labels.size > 2) labels.takeLast(2).joinToString(".") else host
+        val out = linkedMapOf<String, Map<String, Any?>>()
+        for (u in linkedSetOf(url, "https://$host/", "https://$site/", "https://www.$site/", "https://m.$site/")) {
+            cm.getCookie(u)?.split(';')?.forEach { kv ->
+                val i = kv.indexOf('=')
+                if (i > 0) {
+                    val name = kv.substring(0, i).trim()
+                    out[name] = mapOf("name" to name, "value" to kv.substring(i + 1).trim(), "domain" to ".$site", "path" to "/", "secure" to true)
+                }
+            }
+        }
+        return out.values.toList()
     }
 
     override fun onNewIntent(intent: Intent) {

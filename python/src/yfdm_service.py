@@ -246,7 +246,7 @@ class Service:
     def dispatch(self, msg: dict, bridge: Bridge):
         op = msg.get('op')
         if op == 'probe':
-            return self.probe(str(msg['url']), cookies=msg.get('cookies'))
+            return self.probe(str(msg['url']), cookies=msg.get('cookies'), browser=msg.get('browser'))
         if op == 'download':
             return self.download(msg, bridge)
         if op == 'cancel':
@@ -260,7 +260,7 @@ class Service:
 
     # -- probing ------------------------------------------------------------
 
-    def _ydl_params(self, cookies: str | None = None, **extra) -> dict:
+    def _ydl_params(self, cookies: str | None = None, browser: str | None = None, **extra) -> dict:
         params = {
             'quiet': True,
             'no_warnings': True,
@@ -275,15 +275,18 @@ class Service:
             'cachedir': os.path.join(self.data_dir, 'cache'),
             'check_formats': False,
         }
-        if cookies:
+        if cookies and os.path.exists(cookies):
             params['cookiefile'] = cookies
+        if browser:
+            # Desktop only: borrow the sign-in from the user's own browser.
+            params['cookiesfrombrowser'] = (browser,)
         params.update(extra)
         return params
 
-    def probe(self, url: str, cookies: str | None = None) -> dict:
+    def probe(self, url: str, cookies: str | None = None, browser: str | None = None) -> dict:
         from yt_dlp import YoutubeDL
 
-        with YoutubeDL(self._ydl_params(cookies)) as ydl:
+        with YoutubeDL(self._ydl_params(cookies, browser)) as ydl:
             info = ydl.extract_info(url, download=False)
             info = ydl.sanitize_info(info)
         return normalize(info)
@@ -313,6 +316,7 @@ class Service:
         stem = str(msg.get('stem') or '%(title).150B')
         params = self._ydl_params(
             msg.get('cookies'),
+            msg.get('browser'),
             skip_download=False,
             format=str(msg.get('format') or 'best'),
             outtmpl={'default': os.path.join(out_dir, stem + '.%(ext)s')},

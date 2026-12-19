@@ -60,8 +60,9 @@ class Extractor {
 
   Future<void> _connect() async {
     if (_socket != null) return;
-    if (_starting == null)
+    if (_starting == null) {
       throw ExtractorError('offline', 'Extractor not started');
+    }
     await _starting;
     final deadline = DateTime.now().add(const Duration(seconds: 40));
     int? port;
@@ -73,8 +74,9 @@ class Extractor {
       }
       await Future.delayed(const Duration(milliseconds: 150));
     }
-    if (port == null)
+    if (port == null) {
       throw ExtractorError('offline', 'Extractor did not start');
+    }
     final s = await Socket.connect(
       InternetAddress.loopbackIPv4,
       port,
@@ -105,10 +107,11 @@ class Extractor {
   void _onClosed() {
     _socket = null;
     for (final c in _pending.values) {
-      if (!c.isCompleted)
+      if (!c.isCompleted) {
         c.completeError(
           ExtractorError('offline', 'Extractor connection closed'),
         );
+      }
     }
     _pending.clear();
   }
@@ -181,11 +184,17 @@ class Extractor {
         .whenComplete(() => _listeners.remove(id));
   }
 
+  /// Sign-in sources used for every request (see SignIns).
+  String? cookieFile;
+  String? browser;
+
   Future<Map<String, Object?>> probe(String url) async {
     await _connect();
     final r = await _send({
       'op': 'probe',
       'url': url,
+      'cookies': cookieFile,
+      'browser': browser,
     }, timeout: const Duration(seconds: 90));
     return (r as Map).cast<String, Object?>();
   }
@@ -205,6 +214,8 @@ class Extractor {
       {
         'op': 'download',
         'url': url,
+        'cookies': cookieFile,
+        'browser': browser,
         'format': format,
         'dir': dir,
         'stem': stem,
