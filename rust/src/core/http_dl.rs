@@ -28,8 +28,6 @@ fn chunk_size(total: u64) -> u64 {
     if total > 1 << 30 { 8 << 20 } else { 4 << 20 }
 }
 
-const WORKERS: usize = 6;
-
 fn state_path(dest: &Path) -> PathBuf {
     PathBuf::from(format!("{}.state", dest.display()))
 }
@@ -66,7 +64,14 @@ pub fn parse_content_range(v: &str) -> Option<u64> {
 /// Download `url` into `dest`. Resumes from `dest`'s state file if present.
 pub async fn download(url: &str, headers: &[(String, String)], dest: &Path, size_hint: Option<u64>, ctl: &Ctl) -> Result<()> {
     if let Some(st) = load_state(dest) {
-        return parallel(url, headers, dest, st, ctl).await;
+        let r = parallel(url, headers, dest, st, ctl).await;
+        let changed = matches!(&r, Err(e) if matches!(e.downcast_ref::<NetError>(), Some(NetError::Changed)));
+        if !changed {
+            return r;
+        }
+        // A different file now: its pieces can't be mixed with the old ones.
+        let _ = std::fs::remove_file(state_path(dest));
+        ctl.counter.set_done(0);
     }
 
     // First request doubles as a probe: ask for everything from byte 0.
@@ -120,6 +125,7 @@ async fn single(resp: reqwest::Response, dest: &Path, ctl: &Ctl) -> Result<()> {
                     let chunk = chunk?;
                     f.write_all(&chunk)?;
                     ctl.counter.add(chunk.len() as u64);
+                    ctl.throttle(chunk.len()).await;
                 }
                 None => break,
             }
@@ -151,7 +157,7 @@ async fn parallel(url: &str, headers: &[(String, String)], dest: &Path, st: Stat
         let _ = std::fs::remove_file(state_path(dest));
         return Ok(());
     }
-    let workers = WORKERS.min(queue.len());
+    let workers = ctl.connections.clamp(1, 16).min(queue.len());
     let queue = Arc::new(Mutex::new(queue));
     let state = Arc::new(Mutex::new(st));
     let failure: Arc<Mutex<Option<anyhow::Error>>> = Arc::new(Mutex::new(None));
@@ -195,11 +201,11 @@ async fn parallel(url: &str, headers: &[(String, String)], dest: &Path, st: Stat
             };
             loop {
                 let Some(idx) = queue.lock().unwrap().pop_front() else { break };
-                let (start, len) = {
+                let (start, len, total) = {
                     let st = state.lock().unwrap();
-                    (idx as u64 * st.chunk, chunk_len(&st, idx))
+                    (idx as u64 * st.chunk, chunk_len(&st, idx), st.total)
                 };
-                match fetch_chunk(&url, &headers, &mut file, start, len, &ctl, &stop).await {
+                match fetch_chunk(&url, &headers, &mut file, start, len, total, &ctl, &stop).await {
                     Ok(()) => state.lock().unwrap().done[idx] = true,
                     Err(e) => {
                         queue.lock().unwrap().push_front(idx);
@@ -247,6 +253,7 @@ async fn fetch_chunk(
     file: &mut std::fs::File,
     start: u64,
     len: u64,
+    total: u64,
     ctl: &Ctl,
     stop: &tokio_util::sync::CancellationToken,
 ) -> Result<()> {
@@ -264,6 +271,10 @@ async fn fetch_chunk(
             if status != 206 {
                 bail!(status_error(status));
             }
+            let now = resp.headers().get("content-range").and_then(|v| v.to_str().ok()).and_then(parse_content_range);
+            if now.is_some_and(|n| n != total) {
+                bail!(NetError::Changed);
+            }
             file.seek(SeekFrom::Start(start))?;
             let mut stream = resp.bytes_stream();
             loop {
@@ -276,6 +287,7 @@ async fn fetch_chunk(
                             file.write_all(&b[..take as usize])?;
                             written += take;
                             ctl.counter.add(take);
+                            ctl.throttle(take as usize).await;
                             if written >= len { break; }
                         }
                         None => break,
@@ -293,7 +305,7 @@ async fn fetch_chunk(
             Err(e) => {
                 ctl.counter.sub(written);
                 let fatal = match e.downcast_ref::<NetError>() {
-                    Some(NetError::Stopped) | Some(NetError::Expired(_)) => true,
+                    Some(NetError::Stopped) | Some(NetError::Expired(_)) | Some(NetError::Changed) => true,
                     Some(NetError::Status(c)) => *c == 404 || *c == 416,
                     None => false,
                 };
@@ -378,6 +390,32 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read(&dest).unwrap(), body);
         let finished_first = st.done.iter().filter(|d| **d).count();
         assert!(srv.requests() - before <= st.done.len() - finished_first, "did not refetch finished chunks");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn starts_over_when_the_file_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("f.bin");
+        let old = 20 * 1024 * 1024;
+        std::fs::write(&dest, vec![9u8; old]).unwrap();
+        save_state(&dest, &State { total: old as u64, chunk: 4 << 20, done: vec![true, true, false, false, false] });
+        let body = data(12 * 1024 * 1024);
+        let srv = serve(body.clone(), Behavior::default()).await;
+        download(&srv.url("/f"), &[], &dest, None, &Ctl::new()).await.unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), body);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn keeps_to_the_speed_limit() {
+        let srv = serve(data(6 * 1024 * 1024), Behavior::default()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let limit = Arc::new(crate::core::progress::Limiter::default());
+        limit.set(4 * 1024 * 1024);
+        let ctl = Ctl { limits: vec![limit], ..Ctl::new() };
+        let t = std::time::Instant::now();
+        download(&srv.url("/f"), &[], &dir.path().join("f"), None, &ctl).await.unwrap();
+        let s = t.elapsed().as_secs_f64();
+        assert!((1.2..4.0).contains(&s), "6 MB at 4 MB/s took {s:.2} s");
     }
 
     #[tokio::test(flavor = "multi_thread")]

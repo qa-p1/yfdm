@@ -29,6 +29,7 @@ def main() -> None:
     port_file = os.environ.get('YFDM_PORT_FILE') or os.path.join(os.getcwd(), 'yfdm.port')
     token = os.environ.get('YFDM_TOKEN', '')
     data_dir = os.environ.get('YFDM_DATA_DIR') or os.getcwd()
+    yfdm_service.activate_update(data_dir, os.environ.get('YFDM_APP_VERSION', ''))
     service = yfdm_service.Service(data_dir=data_dir)
 
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
