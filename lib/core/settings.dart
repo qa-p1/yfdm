@@ -167,6 +167,10 @@ class Settings extends ChangeNotifier {
   set startAtLogin(bool v) => _set('login', v);
   bool get checkUpdates => _get('updates', true);
   set checkUpdates(bool v) => _set('updates', v);
+  DateTime get lastUpdateCheck =>
+      DateTime.fromMillisecondsSinceEpoch(_get('updateCheck', 0));
+  set lastUpdateCheck(DateTime v) =>
+      _set('updateCheck', v.millisecondsSinceEpoch);
   int get followHours => _get('followHours', 6);
   set followHours(int v) => _set('followHours', v);
 }

@@ -465,7 +465,27 @@ LinkResult buildMediaResult(Map<String, Object?> info) {
 
 /// The choice a stored key stands for. When the exact one is gone, the closest
 /// video at or below its height, else the lowest there is.
-Choice? choiceByKey(LinkResult r, String? key, ChoiceKind kind) {
+/// With [open] set, formats that fit in WebM are preferred.
+Choice? choiceByKey(
+  LinkResult r,
+  String? key,
+  ChoiceKind kind, {
+  bool open = false,
+}) {
+  if (open && kind == ChoiceKind.video && r.formats != null) {
+    final c = choiceByKey(r, key, kind);
+    final h = c?.height;
+    final p = h == null
+        ? null
+        : r.formats!
+              .picks(h)
+              .where((p) => p.codec == 'VP9' || p.codec == 'AV1')
+              .firstOrNull;
+    if (p != null && c!.key.split(':').length == 2) {
+      return r.formats!.video(h!, pick: p.id);
+    }
+    return c;
+  }
   for (final c in r.allChoices) {
     if (c.key == key) return c;
   }

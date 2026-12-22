@@ -17,8 +17,10 @@ class YfCard extends StatelessWidget {
     this.padding = const EdgeInsets.all(YfSpace.l),
     this.color,
     this.progress,
+    this.tide,
     this.active = true,
     this.radius = YfRadii.card,
+    this.onLongPress,
   });
 
   /// A card of rows with the family's spacing.
@@ -39,16 +41,30 @@ class YfCard extends StatelessWidget {
 
   /// 0 to 1. Null shows no tide.
   final double? progress;
+
+  /// The tide's colour, when the thing on the card has a colour of its own.
+  final Color? tide;
   final bool active;
   final double radius;
+
+  /// Also what a right click does.
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
     final p = context.yf;
     Widget body = Padding(padding: padding, child: child);
-    if (progress != null) body = YfTide(fraction: progress, active: active, child: body);
+    if (progress != null) {
+      body = YfTide(fraction: progress, color: tide, active: active, child: body);
+    }
     if (onTap != null) {
-      return YfPress(onTap: onTap, radius: radius, color: color ?? p.surface, child: body);
+      return YfPress(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        radius: radius,
+        color: color ?? p.surface,
+        child: body,
+      );
     }
     return Material(
       color: color ?? p.surface,

@@ -625,7 +625,8 @@ class Downloads extends ChangeNotifier {
     _changed();
     try {
       if (i.plan == null) {
-        final r = await resolver.resolve(i.sourceUrl);
+        // A list that waited in the queue comes in whole.
+        final r = await resolver.resolve(i.sourceUrl, limit: 10000);
         if (gone()) return;
         if (!_take(i, r)) return;
       }
@@ -699,7 +700,12 @@ class Downloads extends ChangeNotifier {
       return false;
     }
     final c =
-        choiceByKey(r, i.choiceKey, i.kind) ??
+        choiceByKey(
+          r,
+          i.choiceKey,
+          i.kind,
+          open: i.recipe.box == VideoBox.webm,
+        ) ??
         (r.kind == LinkKind.file ? r.files.firstOrNull : null) ??
         r.video.firstOrNull ??
         r.audio.firstOrNull;

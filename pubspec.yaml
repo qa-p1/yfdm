@@ -47,25 +47,14 @@ flutter:
   uses-material-design: true
   assets:
     - assets/icon/icon_rounded.png
-  fonts:
-    - family: Bricolage
-      fonts:
-        - asset: assets/fonts/BricolageGrotesque.ttf
-    - family: PhosphorRegular
-      fonts:
-        - asset: assets/icons/Phosphor.ttf
-    - family: PhosphorBold
-      fonts:
-        - asset: assets/icons/Phosphor-Bold.ttf
-    - family: PhosphorFill
-      fonts:
-        - asset: assets/icons/Phosphor-Fill.ttf
+    - assets/icon/tray.png
 
 flutter_launcher_icons:
   image_path: assets/icon/icon.png
   android: true
-  adaptive_icon_background: "#14A596"
+  adaptive_icon_background: "#0F0F11"
   adaptive_icon_foreground: assets/icon/icon_foreground.png
+  adaptive_icon_monochrome: assets/icon/icon_foreground.png
   min_sdk_android: 24
   ios: true
   remove_alpha_ios: true

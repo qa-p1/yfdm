@@ -312,6 +312,33 @@ class Resolver {
     );
   }
 
+  /// Something [page] was playing in yfdm's browser.
+  Future<LinkResult> spotted(String url, {required String page, String? title}) async {
+    final headers = {'Referer': page};
+    final ext = _extOf(url, fallback: 'mp4');
+    if (ext == 'm3u8') return streamResult(url, title: title, headers: headers);
+    final sound = const {'mp3', 'm4a', 'aac', 'ogg', 'opus', 'flac', 'wav'}.contains(ext);
+    final c = Choice(
+      key: 'm:1',
+      kind: sound ? ChoiceKind.audio : ChoiceKind.video,
+      label: sound ? 'Audio' : 'Video',
+      detail: ext.toUpperCase(),
+      url: url,
+      plan: EnginePlan(
+        parts: [PartData(kind: PartKindData.http, url: url, ext: ext, headers: headers)],
+        ext: ext,
+      ),
+    );
+    return LinkResult(
+      url: url,
+      kind: LinkKind.media,
+      title: title ?? _nameOf(url),
+      site: hostLabel(page),
+      video: sound ? const [] : [c],
+      audio: sound ? [c] : const [],
+    );
+  }
+
   /// A playlist that doesn't say where it ends is still going on.
   Future<bool> _isLive(String url) async {
     try {
@@ -351,6 +378,7 @@ class Resolver {
           m.url,
           title: p.title,
           thumbnail: p.thumbnail,
+          headers: {'Referer': p.finalUrl},
         );
         for (final c in s.video) {
           video.add(

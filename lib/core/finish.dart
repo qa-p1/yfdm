@@ -425,7 +425,13 @@ List<String> _range(Span s) => [
 
 /// The file type that comes out.
 String outputExt(ChoiceKind kind, Recipe r, String? video, String? audio) {
-  if (kind != ChoiceKind.audio) return r.box.name;
+  if (kind != ChoiceKind.audio) {
+    // WebM only holds the open formats; anything else fits in MKV.
+    return r.box == VideoBox.webm &&
+            !const {'vp8', 'vp9', 'av1'}.contains(video)
+        ? 'mkv'
+        : r.box.name;
+  }
   return r.sound.ext ??
       switch (audio) {
         'aac' || 'alac' => 'm4a',
@@ -503,7 +509,14 @@ List<String> buildArgs({
   }
   if (sound) args.addAll(_soundArgs(kind, recipe, audioCodec, ext));
   if (picture && subs.length + subtitlesInside > 0) {
-    args.addAll(['-c:s', ext == 'mp4' ? 'mov_text' : 'srt']);
+    args.addAll([
+      '-c:s',
+      switch (ext) {
+        'mp4' => 'mov_text',
+        'webm' => 'webvtt',
+        _ => 'srt',
+      },
+    ]);
     for (var i = 0; i < subs.length; i++) {
       final lang = _lang3(subtitles[i].lang);
       if (lang != null) args.addAll(['-metadata:s:s:$i', 'language=$lang']);
@@ -549,6 +562,11 @@ List<String> buildArgs({
 
 List<String> _soundArgs(ChoiceKind kind, Recipe r, String codec, String ext) {
   if (kind != ChoiceKind.audio) {
+    if (ext == 'webm') {
+      return codec == 'opus' || codec == 'vorbis'
+          ? ['-c:a', 'copy']
+          : ['-c:a', 'libopus', '-b:a', '160k'];
+    }
     // MP4 is picked to play everywhere, and that means AAC.
     final fine = ext == 'mkv' || codec == 'aac' || codec == 'mp3';
     return fine ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k'];

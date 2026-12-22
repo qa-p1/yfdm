@@ -30,7 +30,11 @@ class Intake {
 
   void push(String? text) {
     if (text == null) return;
-    final url = _fromDeepLink(text) ?? extractUrl(text);
+    // Several links stay together: they open as a batch.
+    final several = text.startsWith('yfdm:') ? const <String>[] : extractUrls(text);
+    final url = several.length > 1
+        ? several.join('\n')
+        : _fromDeepLink(text) ?? extractUrl(text);
     if (url == null) return;
     if (_hasListener) {
       _links.add(url);
@@ -39,11 +43,13 @@ class Intake {
     }
   }
 
-  String? _fromDeepLink(String text) {
+  static String? _fromDeepLink(String text) {
     final u = Uri.tryParse(text.trim());
     if (u == null || u.scheme != 'yfdm') return null;
     final q = u.queryParameters['url'] ?? u.queryParameters['text'];
-    return q == null ? null : extractUrl(q);
+    if (q == null) return null;
+    final all = extractUrls(q);
+    return all.length > 1 ? all.join('\n') : extractUrl(q);
   }
 
   Future<void> start() async {

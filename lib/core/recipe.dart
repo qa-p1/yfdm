@@ -6,7 +6,7 @@ import 'dart:math' as math;
 
 import 'models.dart';
 
-enum VideoBox { mp4, mkv }
+enum VideoBox { mp4, mkv, webm }
 
 enum SoundFormat {
   original('Original', null),

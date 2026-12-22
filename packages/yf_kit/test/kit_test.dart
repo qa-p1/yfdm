@@ -184,4 +184,24 @@ void main() {
     final w = YfType.body.weight(700).fontVariations!.where((v) => v.axis == 'wght');
     expect(w.single.value, 700);
   });
+
+  testWidgets('a long page only builds what is in view', (tester) async {
+    var built = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: yfTheme(YfBrand.yfdm.light),
+        home: YfPage(
+          title: 'Library',
+          children: const [YfField(hint: 'Search', onPage: true)],
+          itemCount: 5000,
+          itemBuilder: (_, i) {
+            built++;
+            return YfCard(child: Text('$i'));
+          },
+        ),
+      ),
+    );
+    expect(find.text('0'), findsOneWidget);
+    expect(built, lessThan(40));
+  });
 }

@@ -7,9 +7,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../src/rust/api/engine.dart' as rust;
-import '../src/rust/api/types.dart' as rt;
+import 'engine.dart';
 import 'extractor.dart';
+import 'finish.dart';
+import 'media_tool.dart';
 import 'models.dart';
+import 'recipe.dart';
 import 'resolver.dart';
 
 Future<void> runSelfTest(String reportPath, String dataDir) async {
@@ -37,7 +40,8 @@ Future<void> runSelfTest(String reportPath, String dataDir) async {
         .catchError((_) => <String, Object?>{});
     return Extractor.instance.info;
   });
-  final resolver = Resolver();
+  final engine = RustEngine();
+  final resolver = Resolver(engine: engine);
   await step('page', () async {
     final r = await resolver.resolve(
       'https://www.ted.com/talks/dan_dennett_on_our_consciousness',
@@ -50,41 +54,51 @@ Future<void> runSelfTest(String reportPath, String dataDir) async {
       'audio': r.audio.length,
     };
   });
+  late String video;
   await step('download', () async {
     final r = await resolver.resolve(
       'https://www.w3schools.com/html/mov_bbb.mp4',
     );
-    final c = r.files.first;
-    final plan = c.plan as EnginePlan;
+    final plan = r.files.first.plan as EnginePlan;
     final done = Completer<String>();
-    final sub = rust.engineEvents().listen((e) {
+    final sub = engine.events().listen((e) {
       if (e.id != 'selftest') return;
-      if (e.state == rt.JobState.done) done.complete(e.path);
-      if (e.state == rt.JobState.failed) {
-        done.completeError(e.error ?? 'failed');
-      }
+      if (e.state == JobState.done) done.complete(e.path);
+      if (e.state == JobState.failed) done.completeError(e.error ?? 'failed');
     });
-    await rust.jobStart(
-      spec: rt.JobSpec(
-        id: 'selftest',
-        dir: '$dataDir/selftest',
-        stem: 'selftest',
-        ext: plan.ext,
-        mux: false,
-        parts: [
-          rt.PartSpec(
-            kind: rt.PartKind.http,
-            url: plan.parts.first.url,
-            headers: const [],
-            ext: plan.ext,
-            segmentUrls: const [],
-          ),
-        ],
-      ),
+    engine.start(
+      id: 'selftest',
+      dir: '$dataDir/selftest',
+      stem: 'selftest',
+      ext: plan.ext,
+      parts: plan.parts,
+      keepParts: false,
+      connections: 4,
+      speedLimit: 0,
     );
-    final path = await done.future;
+    video = await done.future;
     await sub.cancel();
-    return {'path': path, 'bytes': File(path).lengthSync()};
+    return {'path': video, 'bytes': File(video).lengthSync()};
+  });
+  await step('ffmpeg', () async {
+    final out = <String, int>{};
+    for (final (kind, recipe) in const [
+      (ChoiceKind.audio, Recipe(sound: SoundFormat.mp3)),
+      (ChoiceKind.audio, Recipe(sound: SoundFormat.opus)),
+      (ChoiceKind.audio, Recipe(sound: SoundFormat.flac)),
+      (ChoiceKind.video, Recipe(box: VideoBox.mkv)),
+    ]) {
+      final f = await Finisher(BuiltInTool()).run(
+        FinishJob(
+          pieces: [Piece(video, PartRole.main)],
+          recipe: recipe,
+          work: '$dataDir/selftest/${recipe.sound.name}-${recipe.box.name}',
+          kind: kind,
+        ),
+      );
+      out[f.single.ext] = File(f.single.path).lengthSync();
+    }
+    return out;
   });
   File(reportPath)
       .writeAsStringSync(const JsonEncoder.withIndent('  ').convert(report));

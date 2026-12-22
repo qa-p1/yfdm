@@ -1,6 +1,6 @@
 name: yf_kit
 description: "The look every YF app shares: colours, type, icons and components."
-version: 1.0.0
+version: 1.1.0
 publish_to: 'none'
 
 environment:

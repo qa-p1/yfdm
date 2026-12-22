@@ -38,6 +38,7 @@ on phosphoricons.com in camelCase, so `video-camera` is `Ph.videoCamera`.
 | A block of content | `YfCard`, `YfCard.rows`; `progress:` fills it with the tide |
 | A line in a card | `YfRow`, `YfSwitchRow`, `YfSliderRow` |
 | A heading between cards | `YfSection` |
+| A line of text to type | `YfField`; `onPage: true` outside a card |
 | 2 to 4 modes | `YfSegmented` |
 | 3 or more options | `YfChips` |
 | A coloured preset, pad or deck button | `YfTile` with a `YfSwatch` |
@@ -47,9 +48,9 @@ on phosphoricons.com in camelCase, so `video-camera` is `Ph.videoCamera`.
 | Progress | `YfTide` |
 | Nothing here yet | `YfEmpty` |
 | The logo | `YfWordmark` |
-| A page | `YfPage` |
+| A page | `YfPage`; `itemCount` and `itemBuilder` for a long list |
 | Desktop sidebar | `YfShell` |
-| Sheet, toast | `showYfSheet`, `showYfToast` |
+| Sheet, toast | `showYfSheet` (`scrolls: false` keeps its button in view), `showYfToast` |
 
 `test/gallery.dart` shows them together. `flutter test` writes pictures of it to `build/gallery`.
 

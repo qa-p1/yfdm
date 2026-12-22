@@ -8,6 +8,7 @@ export 'src/brand.dart';
 export 'src/buttons.dart';
 export 'src/cards.dart';
 export 'src/choices.dart';
+export 'src/field.dart';
 export 'src/icons.dart';
 export 'src/palette.dart';
 export 'src/press.dart';

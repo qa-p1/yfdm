@@ -95,6 +95,7 @@ ThemeData yfTheme(YfPalette p) {
       thumbColor: p.accent,
       overlayColor: p.accent.withValues(alpha: 0.12),
       thumbShape: _RingThumb(p.surface),
+      rangeThumbShape: _RingRangeThumb(p.surface),
       overlayShape: const RoundSliderOverlayShape(overlayRadius: 18),
       trackShape: const RoundedRectSliderTrackShape(),
       tickMarkShape: SliderTickMarkShape.noTickMark,
@@ -175,5 +176,33 @@ class _RingThumb extends SliderComponentShape {
     context.canvas
       ..drawCircle(center, 11, Paint()..color = ring)
       ..drawCircle(center, 8, Paint()..color = sliderTheme.thumbColor!);
+  }
+}
+
+/// The same knob on a slider with two ends.
+class _RingRangeThumb extends RangeSliderThumbShape {
+  const _RingRangeThumb(this.ring);
+  final Color ring;
+
+  @override
+  Size getPreferredSize(bool isEnabled, bool isDiscrete) => const Size.square(22);
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset center, {
+    required Animation<double> activationAnimation,
+    required Animation<double> enableAnimation,
+    bool isDiscrete = false,
+    bool isEnabled = false,
+    bool? isOnTop,
+    required SliderThemeData sliderTheme,
+    TextDirection? textDirection,
+    Thumb? thumb,
+    bool? isPressed,
+  }) {
+    context.canvas
+      ..drawCircle(center, 11, Paint()..color = ring)
+      ..drawCircle(center, 9, Paint()..color = sliderTheme.thumbColor!);
   }
 }

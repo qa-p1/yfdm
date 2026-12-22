@@ -9,7 +9,9 @@ import 'type.dart';
 import 'wordmark.dart';
 
 /// A page: a title bar and a scrolling column of blocks, centred on wide
-/// screens. Pages inside [YfShell] set [back] to false.
+/// screens. Pages inside [YfShell] set [back] to false. For a long list, give
+/// [itemCount] and [itemBuilder]: those come after [children] and are only
+/// built when they scroll into view.
 class YfPage extends StatelessWidget {
   const YfPage({
     super.key,
@@ -18,8 +20,11 @@ class YfPage extends StatelessWidget {
     this.back = true,
     this.maxWidth = YfSize.pageMax,
     this.bottom,
-    required this.children,
-  });
+    this.children = const [],
+    this.itemCount,
+    this.itemBuilder,
+    this.itemGap = YfSpace.cards,
+  }) : assert((itemCount == null) == (itemBuilder == null), 'a count needs a builder');
 
   /// Null hides the bar: the page opens with its own headline.
   final String? title;
@@ -30,6 +35,9 @@ class YfPage extends StatelessWidget {
   /// Stays at the bottom while the rest scrolls: the primary button.
   final Widget? bottom;
   final List<Widget> children;
+  final int? itemCount;
+  final NullableIndexedWidgetBuilder? itemBuilder;
+  final double itemGap;
 
   @override
   Widget build(BuildContext context) {
@@ -40,24 +48,42 @@ class YfPage extends StatelessWidget {
         child: child,
       ),
     );
+    final head = centred(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: YfSpace.blocks,
+        children: [
+          if (title != null) YfTopBar(title: title!, back: back, actions: actions),
+          ...children,
+        ],
+      ),
+    );
     return Scaffold(
       body: SafeArea(
         child: Column(
           children: [
             Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
-                child: centred(
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: YfSpace.blocks,
-                    children: [
-                      if (title != null) YfTopBar(title: title!, back: back, actions: actions),
-                      ...children,
-                    ],
-                  ),
-                ),
-              ),
+              child: itemBuilder == null
+                  ? SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+                      child: head,
+                    )
+                  : CustomScrollView(
+                      slivers: [
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(20, 14, 20, YfSpace.blocks),
+                          sliver: SliverToBoxAdapter(child: head),
+                        ),
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+                          sliver: SliverList.separated(
+                            itemCount: itemCount,
+                            itemBuilder: (context, i) => centred(itemBuilder!(context, i)!),
+                            separatorBuilder: (_, _) => SizedBox(height: itemGap),
+                          ),
+                        ),
+                      ],
+                    ),
             ),
             if (bottom != null)
               Padding(padding: const EdgeInsets.fromLTRB(20, 8, 20, 20), child: centred(bottom!)),
@@ -229,11 +255,17 @@ class _NavButton extends StatelessWidget {
 }
 
 /// Opens a sheet: from the bottom on phones, a centred card on wide screens.
-Future<T?> showYfSheet<T>(BuildContext context, {required WidgetBuilder builder}) {
+/// With [scrolls] false the content scrolls by itself, so it can keep a button
+/// in view below.
+Future<T?> showYfSheet<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+  bool scrolls = true,
+}) {
   final p = context.yf;
   Widget body(BuildContext context) => Padding(
     padding: EdgeInsets.fromLTRB(20, 20, 20, 24 + MediaQuery.viewInsetsOf(context).bottom),
-    child: SingleChildScrollView(child: builder(context)),
+    child: scrolls ? SingleChildScrollView(child: builder(context)) : builder(context),
   );
   if (context.yfWide) {
     return showDialog<T>(
