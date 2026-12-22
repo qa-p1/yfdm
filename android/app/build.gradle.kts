@@ -15,7 +15,8 @@ val storePath = signing("storeFile", "YFDM_KEYSTORE")
 
 android {
     namespace = "io.github.qap1.yfdm"
-    compileSdk = flutter.compileSdkVersion
+    // The notifications plugin needs 37, which is newer than Flutter's default.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
