@@ -2,6 +2,8 @@
 /// a quality ladder for video, the best audio, and video without sound.
 library;
 
+import 'dart:io' show Platform;
+
 import 'models.dart';
 
 class Fmt {
@@ -21,7 +23,7 @@ class Fmt {
   double get abr => (j['abr'] as num?)?.toDouble() ?? tbr;
   String? get language => j['language'] as String?;
   String? get note => j['format_note'] as String?;
-  String? get dynamicRange => j['dynamic_range'] as String?;
+  bool get isHdr => (j['dynamic_range'] as String? ?? 'SDR') != 'SDR';
   Map<String, String> get headers =>
       (j['headers'] as Map? ?? {}).map((k, v) => MapEntry('$k', '$v'));
 
@@ -165,148 +167,238 @@ String _audioName(Fmt f) {
   return f.ext.toUpperCase();
 }
 
-/// Score how good a video stream is for a given rung (higher is better).
-/// Prefers H.264 > AV1 > HEVC for playback everywhere, then frame rate, then bitrate.
+/// How good a video stream is at its height (higher is better): what plays
+/// everywhere first, then frame rate, then bitrate.
 double _videoScore(Fmt f) {
   final codec = f.vIsAvc
+      ? 4
+      : f.vIsHevc && appleDevice
       ? 3
       : f.vIsAv1
       ? 2
-      : f.vIsHevc
-      ? 1
-      : 0;
-  final hdr = (f.dynamicRange ?? 'SDR') == 'SDR'
-      ? 1
-      : 0; // SDR plays correctly everywhere
-  return hdr * 1e7 + codec * 1e6 + f.fps * 1e3 + f.tbr;
+      : 1;
+  // Ordinary colours look right on every screen; HDR is there to be picked.
+  return (f.isHdr ? 0 : 1e7) + codec * 1e6 + f.fps * 1e3 + f.tbr;
 }
 
 double _audioScore(Fmt f) {
-  final aac = f.aIsAac ? 1 : 0;
-  final original = (f.note ?? '').toLowerCase().contains('original') ? 1 : 0;
-  final dub = (f.note ?? '').toLowerCase().contains('dubbed') ? 1 : 0;
-  return original * 1e7 - dub * 1e7 + aac * 1e6 + f.abr;
+  final note = (f.note ?? '').toLowerCase();
+  final original = note.contains('original') ? 1 : 0;
+  final dub = note.contains('dubbed') ? 1 : 0;
+  return original * 1e7 - dub * 1e7 + (f.aIsAac ? 1e6 : 0) + f.abr;
 }
 
-LinkResult buildMediaResult(
-  Map<String, Object?> info, {
-  required bool hasFfmpeg,
-}) {
-  final duration = (info['duration'] as num?)?.toDouble();
-  final page = '${info['webpage_url'] ?? ''}';
-  final fmts = (info['formats'] as List? ?? [])
-      .map((f) => Fmt((f as Map).cast<String, Object?>()))
-      .toList();
+/// iPhone and Mac play HEVC natively but not every AV1 or VP9 file.
+bool appleDevice = Platform.isIOS || Platform.isMacOS;
 
-  final muxed = fmts
-      .where((f) => f.hasVideo && f.hasAudio && f.engineCanFetch)
-      .toList();
-  final videoOnly = fmts
-      .where((f) => f.hasVideo && !f.hasAudio && f.engineCanFetch)
-      .toList();
-  final audioOnly = fmts
-      .where((f) => !f.hasVideo && f.hasAudio && f.engineCanFetch)
-      .toList();
+/// One way to get a height: a codec, a frame rate and a colour range.
+class VideoPick {
+  VideoPick(this.f);
+  final Fmt f;
+  String get codec => _codecName(f);
+  bool get fast => f.fps >= 48;
+  String get id => [
+    codec,
+    if (f.isHdr) 'HDR',
+    if (fast) '${f.fps.round()}',
+  ].join('-').replaceAll(':', '');
+  String get label =>
+      [codec, if (f.isHdr) 'HDR', if (fast) '${f.fps.round()} fps'].join(' ');
+}
 
-  // Best audio that can be joined into an MP4 (AAC in M4A).
-  final mp4Audio = audioOnly.where((f) => f.isMp4Family && !f.isHls).toList()
-    ..sort((a, b) => _audioScore(b).compareTo(_audioScore(a)));
-  final anyAudio = [...audioOnly]
-    ..sort((a, b) => _audioScore(b).compareTo(_audioScore(a)));
+/// The sound in one language.
+class SoundTrack {
+  SoundTrack(this.lang, this.formats);
 
-  final video = <Choice>[];
-  final byRung = <int, Choice>{};
-  for (final rung in ladder) {
-    Choice? best;
-    double bestScore = -1;
-    // Muxed streams at this rung.
-    for (final f in muxed.where(
-      (f) => f.height != null && rungFor(f.height!) == rung,
-    )) {
-      final s = _videoScore(f) + (f.isMp4Family ? 5e5 : 0);
-      if (s > bestScore) {
-        bestScore = s;
-        final size = f.sizeFor(duration);
-        best = Choice(
-          key: 'v:$rung',
-          kind: ChoiceKind.video,
-          label: qualityLabel(rung),
-          detail: _detail(
-            f.isHls ? 'MP4' : f.ext.toUpperCase(),
-            _codecName(f),
-            f.fps,
-          ),
-          size: size,
-          height: rung,
-          plan: EnginePlan(
-            parts: [f.toPart()],
-            ext: f.isHls ? (f.ext == 'mp4' ? 'mp4' : 'ts') : f.ext,
-          ),
-        );
-      }
+  /// Null when the site doesn't say.
+  final String? lang;
+
+  /// Best first.
+  final List<Fmt> formats;
+  Fmt get best => formats.first;
+
+  /// The track with the most detail, whatever its format.
+  Fmt get richest => formats.reduce((a, b) => b.abr > a.abr ? b : a);
+  bool get original =>
+      formats.any((f) => (f.note ?? '').toLowerCase().contains('original'));
+}
+
+/// Everything a site offers for one video, and how to get any mix of it.
+class MediaFormats {
+  MediaFormats(Map<String, Object?> info)
+    : page = '${info['webpage_url'] ?? ''}',
+      duration = (info['duration'] as num?)?.toDouble(),
+      live = info['is_live'] == true,
+      all = (info['formats'] as List? ?? [])
+          .map((f) => Fmt((f as Map).cast<String, Object?>()))
+          .toList() {
+    final audio = all.where((f) => !f.hasVideo && f.hasAudio);
+    final byLang = <String?, List<Fmt>>{};
+    for (final f in audio) {
+      final l = f.language;
+      (byLang[l == null || l.isEmpty || l == 'und' ? null : l] ??= []).add(f);
     }
-    // Separate video + audio, joined into one MP4.
-    if (mp4Audio.isNotEmpty) {
-      final a = mp4Audio.first;
-      for (final f in videoOnly.where(
-        (f) =>
-            f.height != null &&
-            rungFor(f.height!) == rung &&
-            f.isMp4Family &&
-            !f.isHls,
-      )) {
-        final s = _videoScore(f);
-        if (s > bestScore) {
-          bestScore = s;
-          final vs = f.sizeFor(duration), as = a.sizeFor(duration);
-          best = Choice(
-            key: 'v:$rung',
-            kind: ChoiceKind.video,
-            label: qualityLabel(rung),
-            detail: _detail('MP4', _codecName(f), f.fps),
-            size: (vs == null || as == null) ? null : vs + as,
-            height: rung,
-            plan: EnginePlan(
-              parts: [f.toPart(), a.toPart()],
-              ext: 'mp4',
-              mux: true,
-            ),
-          );
-        }
-      }
-    }
-    // Only WebM at this rung: the extractor can join it when ffmpeg is present.
-    if (best == null && hasFfmpeg) {
-      final webm =
-          videoOnly
-              .where((f) => f.height != null && rungFor(f.height!) == rung)
-              .toList()
-            ..sort((a, b) => _videoScore(b).compareTo(_videoScore(a)));
-      if (webm.isNotEmpty && anyAudio.isNotEmpty) {
-        final f = webm.first;
-        best = Choice(
-          key: 'v:$rung',
-          kind: ChoiceKind.video,
-          label: qualityLabel(rung),
-          detail: _detail('MKV', _codecName(f), f.fps),
-          size: _sum(f.sizeFor(duration), anyAudio.first.sizeFor(duration)),
-          height: rung,
-          plan: YtdlpPlan(
-            pageUrl: page,
-            format: '${f.id}+${anyAudio.first.id}',
-            ext: 'mkv',
-          ),
-        );
-      }
-    }
-    if (best != null) byRung[rung] = best;
+    sounds = [
+      for (final e in byLang.entries)
+        SoundTrack(
+          e.key,
+          e.value..sort((a, b) => _audioScore(b).compareTo(_audioScore(a))),
+        ),
+    ]..sort((a, b) => _audioScore(b.best).compareTo(_audioScore(a.best)));
   }
-  video.addAll(byRung.values);
 
-  // Muxed formats without a known height (e.g. a single generic file).
+  final String page;
+  final double? duration;
+  final bool live;
+  final List<Fmt> all;
+  late final List<SoundTrack> sounds;
+
+  /// Heights on offer, highest first.
+  late final List<int> rungs = {
+    for (final f in all)
+      if (f.hasVideo && f.height != null) rungFor(f.height!),
+  }.toList()..sort((a, b) => b.compareTo(a));
+
+  /// Different ways to get this height, the best choice for most people first.
+  List<VideoPick> picks(int rung, {bool silentOnly = false}) {
+    final best = <String, Fmt>{};
+    double score(Fmt f) =>
+        _videoScore(f) +
+        // One file saves joining two.
+        (f.hasAudio && f.isMp4Family ? 5e5 : 0) -
+        (f.engineCanFetch ? 0 : 1e8);
+    for (final f in all) {
+      if (!f.hasVideo || f.height == null || rungFor(f.height!) != rung) {
+        continue;
+      }
+      if (f.hasAudio && silentOnly) continue;
+      if (!f.hasAudio && !silentOnly && sounds.isEmpty) continue;
+      final id = VideoPick(f).id;
+      final old = best[id];
+      if (old == null || score(f) > score(old)) best[id] = f;
+    }
+    final list = best.values.toList()
+      ..sort((a, b) => score(b).compareTo(score(a)));
+    return list.map(VideoPick.new).toList();
+  }
+
+  SoundTrack? sound(String? lang) {
+    for (final s in sounds) {
+      if (lang != null && s.lang == lang) return s;
+    }
+    return sounds.isEmpty ? null : sounds.first;
+  }
+
+  Choice? video(int rung, {String? pick, String? lang}) {
+    final list = picks(rung);
+    if (list.isEmpty) return null;
+    var p = list.firstWhere((x) => x.id == pick, orElse: () => list.first);
+    // Another language than the video's own needs the picture by itself.
+    if (p.f.hasAudio && lang != null && sounds.any((s) => s.lang == lang)) {
+      final silent = picks(rung, silentOnly: true);
+      if (silent.isNotEmpty) {
+        p = silent.firstWhere((x) => x.id == p.id, orElse: () => silent.first);
+      }
+    }
+    final f = p.f;
+    final a = f.hasAudio ? null : sound(lang)?.best;
+    final size = a == null
+        ? f.sizeFor(duration)
+        : _sum(f.sizeFor(duration), a.sizeFor(duration));
+    return Choice(
+      key: ['v:$rung', ?pick, if (lang != null) '@$lang'].join(':'),
+      kind: ChoiceKind.video,
+      label: qualityLabel(rung),
+      detail: _detail('MP4', p.codec, f.fps, hdr: f.isHdr),
+      size: size,
+      height: rung,
+      plan: _plan([f, ?a], ext: 'mp4'),
+    );
+  }
+
+  Choice? silent(int rung, {String? pick}) {
+    final list = picks(rung, silentOnly: true);
+    if (list.isEmpty) return null;
+    final p = list.firstWhere((x) => x.id == pick, orElse: () => list.first);
+    return Choice(
+      key: ['vo:$rung', ?pick].join(':'),
+      kind: ChoiceKind.videoOnly,
+      label: qualityLabel(rung),
+      detail: _detail('MP4', p.codec, p.f.fps, hdr: p.f.isHdr),
+      size: p.f.sizeFor(duration),
+      height: rung,
+      plan: _plan([p.f], ext: 'mp4'),
+    );
+  }
+
+  /// The best sound, or the sound of the smallest video when that is all there is.
+  Choice? audio({String? lang, bool richest = false}) {
+    final s = sound(lang);
+    Fmt? f = richest ? s?.richest : s?.best;
+    if (f == null) {
+      final muxed = all.where((f) => f.hasVideo && f.hasAudio).toList()
+        ..sort((a, b) => a.tbr.compareTo(b.tbr));
+      if (muxed.isEmpty) return null;
+      // Low qualities often have poor sound: take the middle one.
+      f = muxed[muxed.length ~/ 2];
+    }
+    return Choice(
+      key: ['a:best', if (lang != null) '@$lang'].join(':'),
+      kind: ChoiceKind.audio,
+      label: 'Best audio',
+      detail: f.hasVideo ? 'Taken from the video' : _audioDetail(f),
+      size: f.hasVideo ? null : f.sizeFor(duration),
+      plan: _plan([f], ext: _soundExt(f)),
+    );
+  }
+
+  Plan _plan(List<Fmt> fs, {required String ext}) {
+    if (fs.every((f) => f.engineCanFetch)) {
+      return EnginePlan(
+        parts: [
+          for (final f in fs)
+            f.toPart().as(
+              role: fs.length == 1
+                  ? PartRole.main
+                  : f.hasVideo
+                  ? PartRole.video
+                  : PartRole.audio,
+              live: live && f.isHls,
+            ),
+        ],
+        mux: fs.length > 1,
+        ext: ext,
+      );
+    }
+    return YtdlpPlan(
+      pageUrl: page,
+      formats: fs.map((f) => f.id).toList(),
+      ext: ext,
+    );
+  }
+}
+
+String _soundExt(Fmt f) {
+  final a = f.acodec ?? '';
+  if (f.hasVideo || a.startsWith('mp4a')) return 'm4a';
+  if (a.startsWith('opus')) return 'opus';
+  if (a.startsWith('vorbis')) return 'ogg';
+  return f.ext == 'webm' || f.isHls ? 'm4a' : f.ext;
+}
+
+LinkResult buildMediaResult(Map<String, Object?> info) {
+  final m = MediaFormats(info);
+  final page = m.page;
+  final video = [for (final r in m.rungs) ?m.video(r)];
+  final silent = [for (final r in m.rungs) ?m.silent(r)];
+
+  // Formats without a known height, such as one plain file.
   if (video.isEmpty) {
-    final unknown = muxed.where((f) => f.height == null).toList()
-      ..sort((a, b) => b.tbr.compareTo(a.tbr));
+    final unknown =
+        m.all
+            .where((f) => f.hasVideo && f.hasAudio && f.height == null)
+            .toList()
+          ..sort((a, b) => b.tbr.compareTo(a.tbr));
     if (unknown.isNotEmpty) {
       final f = unknown.first;
       video.add(
@@ -314,163 +406,105 @@ LinkResult buildMediaResult(
           key: 'v:best',
           kind: ChoiceKind.video,
           label: 'Best',
-          detail: f.isHls ? 'MP4' : f.ext.toUpperCase(),
-          size: f.sizeFor(duration),
-          plan: EnginePlan(
-            parts: [f.toPart()],
-            ext: f.isHls ? 'ts' : (f.ext.isEmpty ? 'mp4' : f.ext),
-          ),
+          detail: 'MP4',
+          size: f.sizeFor(m.duration),
+          plan: m._plan([f], ext: 'mp4'),
         ),
       );
     }
   }
+  final audio = [?m.audio()];
 
-  final audio = <Choice>[];
-  if (anyAudio.isNotEmpty) {
-    final best = mp4Audio.isNotEmpty ? mp4Audio.first : anyAudio.first;
-    audio.add(
-      Choice(
-        key: 'a:best',
-        kind: ChoiceKind.audio,
-        label: 'Best audio',
-        detail: _audioDetail(best),
-        size: best.sizeFor(duration),
-        plan: EnginePlan(
-          parts: [best.toPart()],
-          ext: best.ext == 'webm' ? 'webm' : best.ext,
-        ),
-      ),
-    );
-    final opus = anyAudio
-        .where((f) => (f.acodec ?? '').startsWith('opus') && f != best)
-        .toList();
-    if (opus.isNotEmpty) {
-      final o = opus.first;
-      audio.add(
-        Choice(
-          key: 'a:opus',
-          kind: ChoiceKind.audio,
-          label: 'Opus',
-          detail: _audioDetail(o),
-          size: o.sizeFor(duration),
-          plan: EnginePlan(parts: [o.toPart()], ext: o.ext),
-        ),
-      );
-    }
-    if (hasFfmpeg) {
-      audio.add(
-        Choice(
-          key: 'a:mp3',
-          kind: ChoiceKind.audio,
-          label: 'MP3',
-          detail: 'MP3 · 320 kbps',
-          size: duration == null ? null : (320 * 1000 / 8 * duration).round(),
-          plan: YtdlpPlan(
-            pageUrl: page,
-            format: 'bestaudio/best',
-            ext: 'mp3',
-            audioFormat: 'mp3',
-          ),
-        ),
-      );
-    }
-  } else if (video.isNotEmpty && hasFfmpeg) {
-    // Audio lives inside the video only: pull it out.
-    audio.add(
-      Choice(
-        key: 'a:mp3',
-        kind: ChoiceKind.audio,
-        label: 'MP3',
-        detail: 'MP3 · from video',
-        plan: YtdlpPlan(
-          pageUrl: page,
-          format: 'best',
-          ext: 'mp3',
-          audioFormat: 'mp3',
-        ),
-      ),
-    );
-  }
-
-  final vOnly = <Choice>[];
-  final silent = videoOnly.where((f) => f.height != null).toList()
-    ..sort((a, b) {
-      final h = (b.height ?? 0).compareTo(a.height ?? 0);
-      return h != 0 ? h : _videoScore(b).compareTo(_videoScore(a));
-    });
-  final seenRung = <int>{};
-  for (final f in silent) {
-    final rung = rungFor(f.height!);
-    if (!seenRung.add(rung)) continue;
-    vOnly.add(
-      Choice(
-        key: 'vo:$rung',
-        kind: ChoiceKind.videoOnly,
-        label: qualityLabel(rung),
-        detail: _detail(
-          f.isHls ? 'MP4' : f.ext.toUpperCase(),
-          _codecName(f),
-          f.fps,
-        ),
-        size: f.sizeFor(duration),
-        height: rung,
-        plan: EnginePlan(parts: [f.toPart()], ext: f.isHls ? 'ts' : f.ext),
-      ),
-    );
-  }
-
-  // Formats the engine can't fetch at all (rare protocols): let the extractor do it.
-  if (video.isEmpty && audio.isEmpty && fmts.isNotEmpty) {
+  // Nothing we can name: let the extractor choose.
+  if (video.isEmpty && audio.isEmpty && m.all.isNotEmpty) {
     video.add(
       Choice(
         key: 'v:fallback',
         kind: ChoiceKind.video,
         label: 'Best',
         detail: 'Original format',
-        plan: YtdlpPlan(
-          pageUrl: page,
-          format: hasFfmpeg ? 'bestvideo*+bestaudio/best' : 'best',
-          ext: hasFfmpeg ? 'mkv' : 'mp4',
-        ),
+        plan: YtdlpPlan(pageUrl: page, formats: const ['best'], ext: 'mp4'),
       ),
     );
   }
+
+  Iterable<Map<String, Object?>> maps(String key) =>
+      (info[key] as List? ?? []).map((e) => (e as Map).cast<String, Object?>());
 
   return LinkResult(
     url: page,
     kind: LinkKind.media,
     title: info['title'] as String?,
-    site: _siteName(info['site'] as String?),
+    site: siteName(info['site'] as String?),
     uploader: info['uploader'] as String?,
     thumbnail: info['thumbnail'] as String?,
-    duration: duration,
-    isLive: info['is_live'] == true,
+    duration: m.duration,
+    isLive: m.live,
     video: video,
     audio: audio,
-    videoOnly: vOnly,
+    videoOnly: silent,
+    formats: m,
+    id: info['id'] as String?,
+    artist: info['artist'] as String?,
+    track: info['track'] as String?,
+    album: info['album'] as String?,
+    date: info['date'] as String?,
+    chapters: maps('chapters').map(Chapter.fromJson).toList(),
+    subtitles: [
+      for (final s in maps('subtitles'))
+        Subtitle(
+          lang: '${s['lang']}',
+          name: '${s['name'] ?? s['lang']}',
+          ext: '${s['ext']}',
+          url: '${s['url']}',
+          auto: s['auto'] == true,
+        ),
+    ],
   );
+}
+
+/// The choice a stored key stands for. When the exact one is gone, the closest
+/// video at or below its height, else the lowest there is.
+Choice? choiceByKey(LinkResult r, String? key, ChoiceKind kind) {
+  for (final c in r.allChoices) {
+    if (c.key == key) return c;
+  }
+  final bits = (key ?? '').split(':');
+  final lang = bits.where((b) => b.startsWith('@')).firstOrNull?.substring(1);
+  final m = r.formats;
+  if (kind == ChoiceKind.audio) {
+    return m?.audio(lang: lang) ?? r.audio.firstOrNull;
+  }
+  final want = bits.length > 1 ? int.tryParse(bits[1]) ?? 1080 : 1080;
+  final pick = bits.length > 2 && !bits[2].startsWith('@') ? bits[2] : null;
+  if (kind == ChoiceKind.video || kind == ChoiceKind.videoOnly) {
+    final list = kind == ChoiceKind.video ? r.video : r.videoOnly;
+    final near =
+        list.where((c) => (c.height ?? 0) <= want).firstOrNull ??
+        list.lastOrNull;
+    if (near?.height == null || m == null) return near;
+    return kind == ChoiceKind.video
+        ? m.video(near!.height!, pick: pick, lang: lang)
+        : m.silent(near!.height!, pick: pick);
+  }
+  return null;
 }
 
 int? _sum(int? a, int? b) => (a == null || b == null) ? null : a + b;
 
-String _detail(String container, String codec, double fps) {
+String _detail(String container, String codec, double fps, {bool hdr = false}) {
   final parts = <String>[container];
   if (codec != container) parts.add(codec);
+  if (hdr) parts.add('HDR');
   if (fps >= 48) parts.add('${fps.round()} fps');
-  return parts.join(' · ');
+  return parts.join(', ');
 }
 
-String _audioDetail(Fmt f) {
-  final kbps = f.abr > 0 ? ' · ${f.abr.round()} kbps' : '';
-  final lang =
-      (f.language != null && f.language!.isNotEmpty && f.language != 'und')
-      ? ' · ${f.language}'
-      : '';
-  return '${f.ext == 'webm' ? 'WebM' : f.ext.toUpperCase()} · ${_audioName(f)}$kbps$lang';
-}
+String _audioDetail(Fmt f) =>
+    [_audioName(f), if (f.abr > 0) '${f.abr.round()} kbps'].join(', ');
 
 /// "Youtube" -> "YouTube" and friends; unknown names pass through.
-String? _siteName(String? key) {
+String? siteName(String? key) {
   if (key == null) return null;
   const known = {
     'Youtube': 'YouTube',
