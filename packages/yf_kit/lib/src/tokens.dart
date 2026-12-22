@@ -1,5 +1,4 @@
 import 'package:flutter/animation.dart';
-import 'package:flutter/physics.dart';
 
 /// Gaps and paddings, on a 4-point grid.
 abstract final class YfSpace {

@@ -220,18 +220,25 @@ class YfTile extends StatelessWidget {
             children: [
               if (icon != null) Icon(icon, size: 26, color: onColor),
               const Spacer(),
-              if (corner != null)
-                Text(corner!, style: YfType.numberSmall.copyWith(color: onColor)),
+              if (corner != null) Text(corner!, style: YfType.numberSmall.copyWith(color: onColor)),
             ],
           ),
-          const Spacer(),
-          Text(
-            label,
-            maxLines: detail == null ? 2 : 1,
-            overflow: TextOverflow.ellipsis,
-            style: (height >= 100 ? YfType.title : YfType.strong).copyWith(
-              color: onColor,
-              height: 1.15,
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final big = height >= 100 && box.maxWidth >= 72;
+                final style = big ? YfType.title : YfType.strong;
+                final line = MediaQuery.textScalerOf(context).scale(style.fontSize!) * 1.15;
+                return Align(
+                  alignment: AlignmentDirectional.bottomStart,
+                  child: Text(
+                    label,
+                    maxLines: detail != null || box.maxHeight < line * 2 ? 1 : 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: style.copyWith(color: onColor, height: 1.15),
+                  ),
+                );
+              },
             ),
           ),
           if (detail != null)
@@ -264,7 +271,11 @@ class YfTile extends StatelessWidget {
       color: color,
       selected: selected,
       haptic: true,
-      child: SizedBox(height: height, child: body),
+      // The tile keeps its height, so its text may only grow a little.
+      child: MediaQuery.withClampedTextScaling(
+        maxScaleFactor: 1.1,
+        child: SizedBox(height: height, child: body),
+      ),
     );
   }
 }

@@ -130,10 +130,7 @@ ThemeData yfTheme(YfPalette p) {
     ),
     tooltipTheme: TooltipThemeData(
       waitDuration: const Duration(milliseconds: 500),
-      decoration: BoxDecoration(
-        color: p.ink,
-        borderRadius: BorderRadius.circular(YfRadii.pill),
-      ),
+      decoration: BoxDecoration(color: p.ink, borderRadius: BorderRadius.circular(YfRadii.pill)),
       textStyle: YfType.caption.copyWith(color: p.bg),
     ),
     snackBarTheme: SnackBarThemeData(

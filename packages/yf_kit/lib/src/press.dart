@@ -74,8 +74,7 @@ class _YfPressState extends State<YfPress> {
               onHighlightChanged: (v) => setState(() => _down = v),
               onFocusChange: (v) => setState(
                 () => _focus =
-                    FocusManager.instance.highlightMode == FocusHighlightMode.traditional &&
-                    v,
+                    FocusManager.instance.highlightMode == FocusHighlightMode.traditional && v,
               ),
               splashColor: p.accent.withValues(alpha: 0.10),
               highlightColor: p.ink.withValues(alpha: 0.03),

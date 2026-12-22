@@ -18,18 +18,22 @@ class Gallery extends StatelessWidget {
           YfIconButton(icon: PhBold.plus, label: 'Add', onTap: () {}, filled: true),
         ],
       ),
-      Text(
-        'Drop a link. Take it with you.',
-        style: YfType.display.copyWith(color: context.yf.ink),
-      ),
+      Text('Drop a link. Take it with you.', style: YfType.display.copyWith(color: context.yf.ink)),
       YfPrimaryButton(label: 'Start second screen', trailing: 'Wi-Fi 6', onTap: () {}),
       Row(
         spacing: 10,
         children: [
           Expanded(
-            child: YfQuietButton(label: 'Meeting', icon: Ph.videoCamera, onPage: true, onTap: () {}),
+            child: YfQuietButton(
+              label: 'Meeting',
+              icon: Ph.videoCamera,
+              onPage: true,
+              onTap: () {},
+            ),
           ),
-          Expanded(child: YfQuietButton(label: 'Stop all', icon: Ph.stop, danger: true, onTap: () {})),
+          Expanded(
+            child: YfQuietButton(label: 'Stop all', icon: Ph.stop, danger: true, onTap: () {}),
+          ),
         ],
       ),
       YfSegmented(
@@ -59,12 +63,25 @@ class Gallery extends StatelessWidget {
       const YfSection('Alert me about', note: 'Desk PC'),
       YfCard.rows([
         YfRow(icon: Ph.monitor, title: 'Desk PC', detail: 'Windows, same Wi-Fi', onTap: () {}),
-        YfSwitchRow(icon: Ph.personSimpleWalk, title: 'Movement', detail: 'Only inside the area you draw', value: true, onChanged: (_) {}),
-        YfSwitchRow(icon: Ph.speakerHigh, title: 'Crying or barking', value: false, onChanged: (_) {}),
+        YfSwitchRow(
+          icon: Ph.personSimpleWalk,
+          title: 'Movement',
+          detail: 'Only inside the area you draw',
+          value: true,
+          onChanged: (_) {},
+        ),
+        YfSwitchRow(
+          icon: Ph.speakerHigh,
+          title: 'Crying or barking',
+          value: false,
+          onChanged: (_) {},
+        ),
         YfSliderRow(label: 'Brightness', icon: Ph.sun, value: 54, onChanged: (_) {}),
       ]),
-      Row(
+      Wrap(
         spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: const [
           YfLive('On in Zoom'),
           YfPill('28 ms', accent: true),
@@ -81,7 +98,15 @@ class Gallery extends StatelessWidget {
         physics: const NeverScrollableScrollPhysics(),
         children: [
           for (final s in YfSwatch.values)
-            YfTile(label: s.name, icon: Ph.musicNotes, color: s.color, onColor: s.on, corner: s == YfSwatch.brick ? '2:14' : null, progress: s == YfSwatch.apricot ? 0.5 : null, onTap: () {}),
+            YfTile(
+              label: s.name,
+              icon: Ph.musicNotes,
+              color: s.color,
+              onColor: s.on,
+              corner: s == YfSwatch.brick ? '2:14' : null,
+              progress: s == YfSwatch.apricot ? 0.5 : null,
+              onTap: () {},
+            ),
         ],
       ),
     ],

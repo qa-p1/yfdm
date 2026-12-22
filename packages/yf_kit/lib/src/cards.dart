@@ -119,14 +119,12 @@ class YfRow extends StatelessWidget {
               spacing: 2,
               children: [
                 Text(title, style: YfType.strong.copyWith(color: p.ink)),
-                if (detail != null)
-                  Text(detail!, style: YfType.caption.copyWith(color: p.inkSoft)),
+                if (detail != null) Text(detail!, style: YfType.caption.copyWith(color: p.inkSoft)),
               ],
             ),
           ),
           ?trailing,
-          if (onTap != null && trailing == null)
-            Icon(Ph.caretRight, size: 16, color: p.inkFaint),
+          if (onTap != null && trailing == null) Icon(Ph.caretRight, size: 16, color: p.inkFaint),
         ],
       ),
     );

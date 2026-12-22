@@ -24,11 +24,8 @@ Future<void> loadKitFonts() async {
   }
 }
 
-Widget app(YfPalette p, Widget home) => MaterialApp(
-  debugShowCheckedModeBanner: false,
-  theme: yfTheme(p),
-  home: home,
-);
+Widget app(YfPalette p, Widget home) =>
+    MaterialApp(debugShowCheckedModeBanner: false, theme: yfTheme(p), home: home);
 
 void main() {
   setUpAll(loadKitFonts);
@@ -38,7 +35,11 @@ void main() {
       group('${brand.name} ${p.brightness.name}', () {
         test('text is readable on everything it sits on', () {
           final pairs = <String, (Color, Color)>{
-            for (final (name, bg) in [('bg', p.bg), ('surface', p.surface), ('raised', p.raised)]) ...{
+            for (final (name, bg) in [
+              ('bg', p.bg),
+              ('surface', p.surface),
+              ('raised', p.raised),
+            ]) ...{
               'ink on $name': (p.ink, bg),
               'inkSoft on $name': (p.inkSoft, bg),
               'accentText on $name': (p.accentText, bg),
@@ -119,8 +120,10 @@ void main() {
     await t.tap(find.text('Dim'));
     await t.tap(find.byType(Switch));
     expect(seen, [true, true]);
-    final node = t.getSemantics(find.byType(YfSwitchRow));
-    expect(node.label, contains('Dim'));
+    expect(
+      t.getSemantics(find.text('Dim')),
+      isSemantics(label: 'Dim', hasToggledState: true, isToggled: false, hasTapAction: true),
+    );
   });
 
   testWidgets('everything tappable is at least 44 high', (t) async {

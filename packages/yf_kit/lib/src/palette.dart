@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'tokens.dart';
+
 /// Every colour a screen may use. Read it with `context.yf`; screens never
 /// write a colour literal.
 @immutable
@@ -54,7 +56,7 @@ class YfPalette extends ThemeExtension<YfPalette> {
   bool get isDark => brightness == Brightness.dark;
 
   /// The wave of [Tide], drawn over [surface].
-  Color get tide => accent.withValues(alpha: isDark ? 0.24 : 0.15);
+  Color get tide => accent.withValues(alpha: isDark ? 0.18 : 0.13);
 
   /// The track of a switch that is off.
   Color get off => Color.lerp(line, inkFaint, isDark ? 0.35 : 0.75)!;
@@ -121,7 +123,7 @@ extension YfContext on BuildContext {
   bool get yfCalm => MediaQuery.maybeDisableAnimationsOf(this) ?? false;
 
   /// True when there is room for a sidebar.
-  bool get yfWide => MediaQuery.sizeOf(this).width >= 860;
+  bool get yfWide => MediaQuery.sizeOf(this).width >= YfSize.wide;
 }
 
 /// WCAG contrast between two solid colours, 1 to 21.

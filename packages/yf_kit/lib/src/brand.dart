@@ -30,7 +30,7 @@ class YfBrand {
       onAccent: Color(0xFFFFFFFF),
       accentSoft: Color(0xFFCDEFEA),
       accentText: Color(0xFF07665C),
-      warn: Color(0xFFC2402E),
+      warn: Color(0xFFB23624),
       warnSoft: Color(0xFFFBE3DF),
     ),
     dark: YfPalette(
@@ -67,7 +67,7 @@ class YfBrand {
       onAccent: Color(0xFF1A1204),
       accentSoft: Color(0xFFFCE7C2),
       accentText: Color(0xFF7A4800),
-      warn: Color(0xFFC2352B),
+      warn: Color(0xFFB42D24),
       warnSoft: Color(0xFFFBE2DF),
     ),
     dark: YfPalette(
@@ -83,7 +83,7 @@ class YfBrand {
       onAccent: Color(0xFF1A1204),
       accentSoft: Color(0xFF3B2B12),
       accentText: Color(0xFFFFC465),
-      warn: Color(0xFFFF6A5F),
+      warn: Color(0xFFFF7B70),
       warnSoft: Color(0xFF3F1D20),
     ),
   );
@@ -104,7 +104,7 @@ class YfBrand {
       onAccent: Color(0xFFFFFFFF),
       accentSoft: Color(0xFFD8E0FF),
       accentText: Color(0xFF1E36B8),
-      warn: Color(0xFFC5341F),
+      warn: Color(0xFFB92E1A),
       warnSoft: Color(0xFFFBE0DB),
     ),
     dark: YfPalette(
@@ -125,7 +125,44 @@ class YfBrand {
     ),
   );
 
-  static const all = [yfdm, yfmp, yfph];
+  /// Your fav me: orchid.
+  static const yfme = YfBrand(
+    name: 'yfme',
+    light: YfPalette(
+      brightness: Brightness.light,
+      bg: Color(0xFFF2E9F3),
+      surface: Color(0xFFFFFFFF),
+      raised: Color(0xFFF9F3FA),
+      ink: Color(0xFF240F29),
+      inkSoft: Color(0xFF65506B),
+      inkFaint: Color(0xFFA08BA6),
+      line: Color(0xFFE3D3E6),
+      accent: Color(0xFF9C2BB0),
+      onAccent: Color(0xFFFFFFFF),
+      accentSoft: Color(0xFFF5DAF9),
+      accentText: Color(0xFF7B1C8C),
+      warn: Color(0xFFB92E1A),
+      warnSoft: Color(0xFFFBE0DB),
+    ),
+    dark: YfPalette(
+      brightness: Brightness.dark,
+      bg: Color(0xFF150A18),
+      surface: Color(0xFF211226),
+      raised: Color(0xFF2F1C35),
+      ink: Color(0xFFF7EAF9),
+      inkSoft: Color(0xFFC5ADCB),
+      inkFaint: Color(0xFF80688A),
+      line: Color(0xFF452C4D),
+      accent: Color(0xFFE79BF5),
+      onAccent: Color(0xFF2A0A31),
+      accentSoft: Color(0xFF55245F),
+      accentText: Color(0xFFF3C2FB),
+      warn: Color(0xFFFF8A78),
+      warnSoft: Color(0xFF43211F),
+    ),
+  );
+
+  static const all = [yfdm, yfmp, yfph, yfme];
 }
 
 /// Fixed colours for things a person colours themselves (deck buttons,

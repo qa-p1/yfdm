@@ -71,16 +71,25 @@ class _YfWordmarkState extends State<YfWordmark> with SingleTickerProviderStateM
             ).copyWith(color: p.ink),
           ),
           SizedBox(width: widget.size * 0.08),
-          Baseline(
-            baseline: dot,
-            baselineType: TextBaseline.alphabetic,
-            child: ScaleTransition(
-              scale: Tween(begin: 1.0, end: 1.35).animate(_c),
-              child: Container(
-                width: dot,
-                height: dot,
-                decoration: BoxDecoration(color: p.accent, shape: BoxShape.circle),
+          // Sits on the baseline, like a full stop.
+          ScaleTransition(
+            scale: Tween(begin: 1.0, end: 1.35).animate(_c),
+            child: Text.rich(
+              WidgetSpan(
+                alignment: PlaceholderAlignment.baseline,
+                baseline: TextBaseline.alphabetic,
+                child: Baseline(
+                  baseline: dot,
+                  baselineType: TextBaseline.alphabetic,
+                  child: Container(
+                    width: dot,
+                    height: dot,
+                    decoration: BoxDecoration(color: p.accent, shape: BoxShape.circle),
+                  ),
+                ),
               ),
+              style: const TextStyle(fontSize: 1, height: 1),
+              textScaler: TextScaler.noScaling,
             ),
           ),
         ],
