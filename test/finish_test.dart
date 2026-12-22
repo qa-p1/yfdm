@@ -194,10 +194,27 @@ void main() {
       await show(mkv.single.path, 'stream_tags=filename,mimetype'),
       contains('cover.jpg'),
     );
-    final webm = await finisher.run(FinishJob(pieces: pieces('v.webm', 'a.m4a'), recipe: const Recipe(box: VideoBox.webm), work: work(), kind: ChoiceKind.video));
+    final webm = await finisher.run(
+      FinishJob(
+        pieces: pieces('v.webm', 'a.m4a'),
+        recipe: const Recipe(box: VideoBox.webm),
+        work: work(),
+        kind: ChoiceKind.video,
+      ),
+    );
     final c = await tool.look(webm.single.path);
-    expect((webm.single.ext, c.video, c.audio, c.subtitles), ('webm', 'vp9', 'opus', 1));
-    final not = await finisher.run(FinishJob(pieces: pieces('v.mp4', 'a.m4a'), recipe: const Recipe(box: VideoBox.webm), work: work(), kind: ChoiceKind.video));
+    expect(
+      (webm.single.ext, c.video, c.audio, c.subtitles),
+      ('webm', 'vp9', 'opus', 1),
+    );
+    final not = await finisher.run(
+      FinishJob(
+        pieces: pieces('v.mp4', 'a.m4a'),
+        recipe: const Recipe(box: VideoBox.webm),
+        work: work(),
+        kind: ChoiceKind.video,
+      ),
+    );
     expect(not.single.ext, 'mkv', reason: 'H.264 has no place in WebM');
   });
 

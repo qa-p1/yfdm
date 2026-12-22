@@ -21,6 +21,7 @@ import shutil
 import socket
 import sys
 import threading
+import urllib.parse
 import zipfile
 from concurrent.futures import Future
 
@@ -501,13 +502,15 @@ def _chapters(info: dict) -> list[dict]:
 
 
 def _best_thumbnail(info: dict) -> str | None:
-    thumbs = [t for t in (info.get('thumbnails') or []) if t.get('url')]
-    if thumbs:
-        def score(t):
-            return ((t.get('preference') or 0), (t.get('width') or 0) * (t.get('height') or 0))
-        # Avoid webp-only giants when a jpg of similar size exists; Flutter decodes both.
-        return max(thumbs, key=score)['url']
-    return info.get('thumbnail')
+    # Without a size it is an address yt-dlp only guesses at: YouTube's
+    # maxresdefault, for one, doesn't exist for every video.
+    known = [t for t in (info.get('thumbnails') or []) if t.get('url') and t.get('width') and t.get('height')]
+    if known:
+        best = max(known, key=lambda t: (t.get('preference') or 0, t['width'] * t['height']))['url']
+    else:
+        best = info.get('thumbnail')
+    # Some pages leave out the site: "/cover.jpg".
+    return urllib.parse.urljoin(info.get('webpage_url') or info.get('url') or '', best) if best else None
 
 
 def normalize(info: dict) -> dict:

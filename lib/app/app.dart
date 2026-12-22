@@ -28,7 +28,8 @@ class YfdmApp extends StatelessWidget {
         // The window buttons of a Mac sit on top of the page.
         builder: (context, child) => Platform.isMacOS
             ? MediaQuery(
-                data: MediaQuery.of(context).copyWith(padding: const EdgeInsets.only(top: 22)),
+                data: MediaQuery.of(context)
+                    .copyWith(padding: const EdgeInsets.only(top: 22)),
                 child: child!,
               )
             : child!,

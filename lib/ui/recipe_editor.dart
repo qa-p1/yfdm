@@ -24,7 +24,8 @@ class Labelled extends StatelessWidget {
       children: [
         Text(label, style: YfType.strong.copyWith(color: c.ink)),
         child,
-        if (note != null) Text(note!, style: YfType.caption.copyWith(color: c.inkSoft)),
+        if (note != null)
+          Text(note!, style: YfType.caption.copyWith(color: c.inkSoft)),
       ],
     );
   }
@@ -32,7 +33,12 @@ class Labelled extends StatelessWidget {
 
 /// MP3, FLAC and so on, with the bitrate where it means something.
 class SoundChooser extends StatelessWidget {
-  const SoundChooser({super.key, required this.recipe, required this.onChanged, this.inCard = true});
+  const SoundChooser({
+    super.key,
+    required this.recipe,
+    required this.onChanged,
+    this.inCard = true,
+  });
   final Recipe recipe;
   final ValueChanged<Recipe> onChanged;
   final bool inCard;
@@ -50,7 +56,8 @@ class SoundChooser extends StatelessWidget {
           SoundFormat.mp3 => 'Plays on everything.',
           SoundFormat.m4a => 'Good sound in small files.',
           SoundFormat.opus => 'The best sound for its size.',
-          SoundFormat.flac || SoundFormat.wav => 'Big files. It can\'t sound better than the original did.',
+          SoundFormat.flac || SoundFormat.wav =>
+            'Big files. It can\'t sound better than the original did.',
         },
         child: YfChips<SoundFormat>(
           inCard: inCard,
@@ -64,7 +71,12 @@ class SoundChooser extends StatelessWidget {
           'Bitrate',
           child: YfChips<int>(
             inCard: inCard,
-            choices: const [YfChoice(128, '128 kbps'), YfChoice(192, '192 kbps'), YfChoice(256, '256 kbps'), YfChoice(320, '320 kbps')],
+            choices: const [
+              YfChoice(128, '128 kbps'),
+              YfChoice(192, '192 kbps'),
+              YfChoice(256, '256 kbps'),
+              YfChoice(320, '320 kbps'),
+            ],
             value: recipe.kbps,
             onChanged: (k) => onChanged(recipe.copyWith(kbps: k)),
           ),
@@ -114,8 +126,10 @@ class RecipeEditor extends StatelessWidget {
             'File type',
             note: switch (r.box) {
               VideoBox.mp4 => 'Plays on every phone, TV and computer.',
-              VideoBox.mkv => 'Keeps picture, sound and subtitles exactly as they came.',
-              VideoBox.webm => 'For the web. Picks VP9 or AV1; other video becomes an MKV.',
+              VideoBox.mkv =>
+                'Keeps picture, sound and subtitles exactly as they came.',
+              VideoBox.webm =>
+                'For the web. Picks VP9 or AV1; other video becomes an MKV.',
             },
             child: YfSegmented<VideoBox>(
               values: VideoBox.values,
@@ -124,7 +138,8 @@ class RecipeEditor extends StatelessWidget {
               onChanged: (b) => onChanged(r.copyWith(box: b)),
             ),
           ),
-        if (!defaults) TrimEditor(recipe: r, duration: link?.duration, onChanged: onChanged),
+        if (!defaults)
+          TrimEditor(recipe: r, duration: link?.duration, onChanged: onChanged),
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: YfSpace.s,
@@ -133,9 +148,16 @@ class RecipeEditor extends StatelessWidget {
               YfRow(
                 icon: Ph.subtitles,
                 title: 'Subtitles',
-                detail: r.subtitles.isEmpty ? 'None' : r.subtitles.map((s) => _nameOf(s, subs)).join(', '),
+                detail: r.subtitles.isEmpty
+                    ? 'None'
+                    : r.subtitles.map((s) => _nameOf(s, subs)).join(', '),
                 onTap: () async {
-                  final picked = await showYfSheet<List<String>>(context, scrolls: false, builder: (_) => _LanguagePicker(all: subs, chosen: r.subtitles));
+                  final picked = await showYfSheet<List<String>>(
+                    context,
+                    scrolls: false,
+                    builder: (_) =>
+                        _LanguagePicker(all: subs, chosen: r.subtitles),
+                  );
                   if (picked != null) onChanged(r.copyWith(subtitles: picked));
                 },
               ),
@@ -160,12 +182,19 @@ class RecipeEditor extends StatelessWidget {
               YfSwitchRow(
                 icon: Ph.megaphone,
                 title: 'Leave out sponsors',
-                detail: defaults ? 'On YouTube, as marked by other viewers' : 'As marked by other viewers',
+                detail: defaults
+                    ? 'On YouTube, as marked by other viewers'
+                    : 'As marked by other viewers',
                 value: r.skipSponsors,
                 onChanged: (v) => onChanged(r.copyWith(skipSponsors: v)),
               ),
             if (!local) ...[
-              YfSwitchRow(icon: Ph.image, title: 'Cover picture', value: r.cover, onChanged: (v) => onChanged(r.copyWith(cover: v))),
+              YfSwitchRow(
+                icon: Ph.image,
+                title: 'Cover picture',
+                value: r.cover,
+                onChanged: (v) => onChanged(r.copyWith(cover: v)),
+              ),
               YfSwitchRow(
                 icon: Ph.tag,
                 title: 'Title, artist and date',
@@ -184,13 +213,20 @@ class RecipeEditor extends StatelessWidget {
     final auto = code.startsWith('~');
     final c = auto ? code.substring(1) : code;
     final s = all.where((s) => s.lang == c && s.auto == auto).firstOrNull;
-    return s == null ? languageName(code) : '${s.name}${auto ? ' (automatic)' : ''}';
+    return s == null
+        ? languageName(code)
+        : '${s.name}${auto ? ' (automatic)' : ''}';
   }
 }
 
 /// From and to, as times to type or a slider when the length is known.
 class TrimEditor extends StatefulWidget {
-  const TrimEditor({super.key, required this.recipe, required this.duration, required this.onChanged});
+  const TrimEditor({
+    super.key,
+    required this.recipe,
+    required this.duration,
+    required this.onChanged,
+  });
   final Recipe recipe;
   final double? duration;
   final ValueChanged<Recipe> onChanged;
@@ -206,7 +242,7 @@ double? parseTime(String s) {
   var t = 0.0;
   for (final x in parts) {
     final n = double.tryParse(x);
-    if (n == null || n < 0) return null;
+    if (n == null || !n.isFinite || n < 0) return null;
     t = t * 60 + n;
   }
   return t;
@@ -216,7 +252,8 @@ class _TrimEditorState extends State<TrimEditor> {
   late final _from = TextEditingController(text: _show(widget.recipe.start));
   late final _to = TextEditingController(text: _show(widget.recipe.end));
 
-  static String _show(double? t) => t == null ? '' : (t < 1 ? '0:00' : fmt.duration(t));
+  static String _show(double? t) =>
+      t == null ? '' : (t < 1 ? '0:00' : fmt.duration(t));
 
   @override
   void dispose() {
@@ -228,7 +265,12 @@ class _TrimEditorState extends State<TrimEditor> {
   void _typed() {
     final from = parseTime(_from.text), to = parseTime(_to.text);
     if (from != null && to != null && to <= from) return;
-    widget.onChanged(widget.recipe.copyWith(start: () => from == 0 ? null : from, end: () => to));
+    widget.onChanged(
+      widget.recipe.copyWith(
+        start: () => from == 0 ? null : from,
+        end: () => to,
+      ),
+    );
   }
 
   @override
@@ -237,13 +279,21 @@ class _TrimEditorState extends State<TrimEditor> {
     final r = widget.recipe;
     return Labelled(
       'Only a part of it',
-      note: 'Cuts land on the nearest full picture, so a second early is normal.',
+      note:
+          'Cuts land on the nearest full picture, so a second early is normal.',
       child: Column(
         children: [
           Row(
             spacing: YfSpace.s,
             children: [
-              Expanded(child: YfField(controller: _from, hint: 'From 0:00', keyboard: TextInputType.datetime, onChanged: (_) => _typed())),
+              Expanded(
+                child: YfField(
+                  controller: _from,
+                  hint: 'From 0:00',
+                  keyboard: TextInputType.datetime,
+                  onChanged: (_) => _typed(),
+                ),
+              ),
               Expanded(
                 child: YfField(
                   controller: _to,
@@ -256,7 +306,10 @@ class _TrimEditorState extends State<TrimEditor> {
           ),
           if (d != null && d > 1)
             RangeSlider(
-              values: RangeValues((r.start ?? 0).clamp(0, d), (r.end ?? d).clamp((r.start ?? 0).clamp(0, d), d)),
+              values: RangeValues(
+                (r.start ?? 0).clamp(0, d),
+                (r.end ?? d).clamp((r.start ?? 0).clamp(0, d), d),
+              ),
               max: d,
               onChanged: (v) {
                 if (v.end - v.start < 1) return;
@@ -293,20 +346,31 @@ class _LanguagePickerState extends State<_LanguagePicker> {
     final c = context.yf;
     final all = widget.all.isEmpty
         ? [
-            for (final e in languages.entries) ...[(e.key, e.value), ('~${e.key}', '${e.value}, also automatic')],
+            for (final e in languages.entries) ...[
+              (e.key, e.value),
+              ('~${e.key}', '${e.value}, also automatic'),
+            ],
           ]
         : [
             for (final s in widget.all.where((s) => !s.auto)) (s.lang, s.name),
-            for (final s in widget.all.where((s) => s.auto)) ('~${s.lang}', '${s.name}, automatic'),
+            for (final s in widget.all.where((s) => s.auto))
+              ('~${s.lang}', '${s.name}, automatic'),
           ];
-    final shown = all.where((x) => x.$2.toLowerCase().contains(_find) || x.$1 == _find).toList();
+    final shown = all
+        .where((x) => x.$2.toLowerCase().contains(_find) || x.$1 == _find)
+        .toList();
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: YfSpace.m,
       children: [
         Text('Subtitles', style: YfType.heading.copyWith(color: c.ink)),
-        if (all.length > 8) YfField(hint: 'Find a language', icon: Ph.magnifyingGlass, onChanged: (v) => setState(() => _find = v.trim().toLowerCase())),
+        if (all.length > 8)
+          YfField(
+            hint: 'Find a language',
+            icon: Ph.magnifyingGlass,
+            onChanged: (v) => setState(() => _find = v.trim().toLowerCase()),
+          ),
         Flexible(
           child: ListView.builder(
             shrinkWrap: true,
@@ -317,13 +381,27 @@ class _LanguagePickerState extends State<_LanguagePicker> {
               return YfPress(
                 radius: YfRadii.chip,
                 selected: on,
-                onTap: () => setState(() => on ? _chosen.remove(code) : _chosen.add(code)),
+                onTap: () => setState(
+                  () => on ? _chosen.remove(code) : _chosen.add(code),
+                ),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 11,
+                  ),
                   child: Row(
                     children: [
-                      Expanded(child: Text(name, style: YfType.strong.copyWith(color: c.ink))),
-                      Icon(on ? PhFill.checkCircle : Ph.circle, size: 22, color: on ? c.accentText : c.inkSoft),
+                      Expanded(
+                        child: Text(
+                          name,
+                          style: YfType.strong.copyWith(color: c.ink),
+                        ),
+                      ),
+                      Icon(
+                        on ? PhFill.checkCircle : Ph.circle,
+                        size: 22,
+                        color: on ? c.accentText : c.inkSoft,
+                      ),
                     ],
                   ),
                 ),
@@ -331,7 +409,12 @@ class _LanguagePickerState extends State<_LanguagePicker> {
             },
           ),
         ),
-        YfPrimaryButton(label: _chosen.isEmpty ? 'No subtitles' : 'Use ${count(_chosen.length, 'language')}', onTap: () => Navigator.of(context).pop(_chosen)),
+        YfPrimaryButton(
+          label: _chosen.isEmpty
+              ? 'No subtitles'
+              : 'Use ${count(_chosen.length, 'language')}',
+          onTap: () => Navigator.of(context).pop(_chosen),
+        ),
       ],
     );
   }

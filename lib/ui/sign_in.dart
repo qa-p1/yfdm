@@ -17,11 +17,19 @@ import '../core/resolver.dart';
 Future<bool> signInFor(BuildContext context, String url) async {
   final core = context.core;
   if (SignIns.inAppBrowser) {
-    final ok = await Navigator.of(context, rootNavigator: true).push<bool>(MaterialPageRoute(fullscreenDialog: true, builder: (_) => _SignInPage(url: url)));
+    final ok = await Navigator.of(context, rootNavigator: true).push<bool>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => _SignInPage(url: url),
+      ),
+    );
     if (ok ?? false) Extractor.instance.cookieFile = core.signIns.cookieFile;
     return ok ?? false;
   }
-  final browser = await showYfSheet<String>(context, builder: (_) => BrowserPicker(host: hostLabel(url)));
+  final browser = await showYfSheet<String>(
+    context,
+    builder: (_) => BrowserPicker(host: hostLabel(url)),
+  );
   if (browser == null) return false;
   useBrowser(core, browser);
   return true;
@@ -56,7 +64,10 @@ class BrowserPicker extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: YfSpace.m,
       children: [
-        Text('Which browser are you signed in with?', style: YfType.heading.copyWith(color: c.ink)),
+        Text(
+          'Which browser are you signed in with?',
+          style: YfType.heading.copyWith(color: c.ink),
+        ),
         Text(
           'yfdm reads that browser\'s sign-in for ${host == null ? 'the sites you download from' : '$host and similar sites'}. Firefox works best. Chrome and Edge often refuse, on Windows most of all, and must be closed first.',
           style: YfType.body.copyWith(color: c.inkSoft),
@@ -102,7 +113,9 @@ class _SignInPageState extends State<_SignInPage> {
 
   Future<void> _done() async {
     setState(() => _saving = true);
-    final n = await context.core.signIns.captureFrom(widget.url).catchError((_) => 0);
+    final n = await context.core.signIns
+        .captureFrom(widget.url)
+        .catchError((_) => 0);
     if (!mounted) return;
     if (n == 0) {
       setState(() => _saving = false);
@@ -125,21 +138,41 @@ class _SignInPageState extends State<_SignInPage> {
               child: Row(
                 spacing: YfSpace.m,
                 children: [
-                  YfIconButton(icon: Ph.x, label: 'Close', onTap: () => Navigator.of(context).pop(false)),
+                  YfIconButton(
+                    icon: Ph.x,
+                    label: 'Close',
+                    onTap: () => Navigator.of(context).pop(false),
+                  ),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Sign in, then tap Done', style: YfType.strong.copyWith(color: c.ink)),
-                        Text(hostLabel(widget.url), style: YfType.caption.copyWith(color: c.inkSoft)),
+                        Text(
+                          'Sign in, then tap Done',
+                          style: YfType.strong.copyWith(color: c.ink),
+                        ),
+                        Text(
+                          hostLabel(widget.url),
+                          style: YfType.caption.copyWith(color: c.inkSoft),
+                        ),
                       ],
                     ),
                   ),
-                  YfQuietButton(label: _saving ? 'Saving' : 'Done', onPage: true, expand: false, onTap: _saving ? null : _done),
+                  YfQuietButton(
+                    label: _saving ? 'Saving' : 'Done',
+                    onPage: true,
+                    expand: false,
+                    onTap: _saving ? null : _done,
+                  ),
                 ],
               ),
             ),
-            SizedBox(height: 2, child: _progress < 1 ? LinearProgressIndicator(value: _progress) : null),
+            SizedBox(
+              height: 2,
+              child: _progress < 1
+                  ? LinearProgressIndicator(value: _progress)
+                  : null,
+            ),
             Expanded(child: WebViewWidget(controller: _web)),
           ],
         ),

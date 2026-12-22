@@ -15,7 +15,8 @@ class BrowserPage extends StatefulWidget {
   final String? url;
 
   /// Windows and Linux have no web view to build this on.
-  static bool get available => Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
+  static bool get available =>
+      Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
 
   @override
   State<BrowserPage> createState() => _BrowserPageState();
@@ -48,7 +49,10 @@ List<String> parseFound(Object? raw) {
   final all = v.whereType<String>().toList();
   // One stream asks for a list per quality; the first is the one to keep.
   final streams = all.where((u) => u.contains('.m3u8')).toList();
-  return [...streams.take(3), ...all.where((u) => !u.contains('.m3u8'))].take(12).toList();
+  return [
+    ...streams.take(3),
+    ...all.where((u) => !u.contains('.m3u8')),
+  ].take(12).toList();
 }
 
 class _BrowserPageState extends State<BrowserPage> {
@@ -78,7 +82,10 @@ class _BrowserPageState extends State<BrowserPage> {
             _url = c.url;
             _address.text = c.url!;
           }),
-          onNavigationRequest: (r) => r.url.startsWith('http') || r.url.startsWith('about:') ? NavigationDecision.navigate : NavigationDecision.prevent,
+          onNavigationRequest: (r) =>
+              r.url.startsWith('http') || r.url.startsWith('about:')
+              ? NavigationDecision.navigate
+              : NavigationDecision.prevent,
         ),
       );
     if (widget.url != null) _go(widget.url!);
@@ -99,7 +106,9 @@ class _BrowserPageState extends State<BrowserPage> {
   void _go(String text) {
     final t = text.trim();
     if (t.isEmpty) return;
-    final u = extractUrl(t) ?? 'https://duckduckgo.com/?q=${Uri.encodeQueryComponent(t)}';
+    final u =
+        extractUrl(t) ??
+        'https://duckduckgo.com/?q=${Uri.encodeQueryComponent(t)}';
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _url = u);
     _web.loadRequest(Uri.parse(u));
@@ -124,7 +133,8 @@ class _BrowserPageState extends State<BrowserPage> {
   void _open(String url, {bool spotted = false}) => showYfSheet<void>(
     context,
     scrolls: false,
-    builder: (_) => LinkSheet(url: url, page: spotted ? _url : null, title: _title),
+    builder: (_) =>
+        LinkSheet(url: url, page: spotted ? _url : null, title: _title),
   );
 
   void _pick() => showYfSheet<void>(
@@ -133,7 +143,10 @@ class _BrowserPageState extends State<BrowserPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: YfSpace.s,
       children: [
-        Text('Playing on this page', style: YfType.heading.copyWith(color: context.yf.ink)),
+        Text(
+          'Playing on this page',
+          style: YfType.heading.copyWith(color: context.yf.ink),
+        ),
         for (final u in _found)
           YfRow(
             icon: u.contains('.m3u8') ? Ph.broadcast : Ph.filmStrip,
@@ -171,7 +184,12 @@ class _BrowserPageState extends State<BrowserPage> {
                 child: Row(
                   spacing: YfSpace.s,
                   children: [
-                    YfIconButton(icon: Ph.x, label: 'Close browser', color: c.surface, onTap: () => Navigator.of(context).pop()),
+                    YfIconButton(
+                      icon: Ph.x,
+                      label: 'Close browser',
+                      color: c.surface,
+                      onTap: () => Navigator.of(context).pop(),
+                    ),
                     Expanded(
                       child: YfField(
                         controller: _address,
@@ -180,17 +198,32 @@ class _BrowserPageState extends State<BrowserPage> {
                         keyboard: TextInputType.url,
                         autofocus: widget.url == null,
                         onSubmitted: _go,
-                        trailing: on ? YfIconButton(icon: Ph.arrowClockwise, label: 'Reload', onTap: _web.reload) : null,
+                        trailing: on
+                            ? YfIconButton(
+                                icon: Ph.arrowClockwise,
+                                label: 'Reload',
+                                onTap: _web.reload,
+                              )
+                            : null,
                       ),
                     ),
                   ],
                 ),
               ),
-              SizedBox(height: 2, child: _progress < 1 ? LinearProgressIndicator(value: _progress) : null),
+              SizedBox(
+                height: 2,
+                child: _progress < 1
+                    ? LinearProgressIndicator(value: _progress)
+                    : null,
+              ),
               Expanded(
                 child: on
                     ? WebViewWidget(controller: _web)
-                    : const YfEmpty(icon: Ph.globe, title: 'Find it, then save it', detail: 'Open the page with the video, song or files you want. yfdm notices what plays.'),
+                    : const YfEmpty(
+                        icon: Ph.globe,
+                        title: 'Find it, then save it',
+                        detail: 'Open the page with the video, song or files you want. yfdm notices what plays.',
+                      ),
               ),
               if (on)
                 Padding(
@@ -198,9 +231,27 @@ class _BrowserPageState extends State<BrowserPage> {
                   child: Row(
                     spacing: YfSpace.s,
                     children: [
-                      YfIconButton(icon: Ph.arrowLeft, label: 'Back', color: c.surface, onTap: _web.goBack),
-                      Expanded(child: YfPrimaryButton(label: 'Save from this page', icon: PhBold.arrowDown, onTap: () => _open(_url!))),
-                      if (_found.isNotEmpty) YfQuietButton(label: '${_found.length}', icon: Ph.playCircle, onPage: true, expand: false, onTap: _pick),
+                      YfIconButton(
+                        icon: Ph.arrowLeft,
+                        label: 'Back',
+                        color: c.surface,
+                        onTap: _web.goBack,
+                      ),
+                      Expanded(
+                        child: YfPrimaryButton(
+                          label: 'Save from this page',
+                          icon: PhBold.arrowDown,
+                          onTap: () => _open(_url!),
+                        ),
+                      ),
+                      if (_found.isNotEmpty)
+                        YfQuietButton(
+                          label: '${_found.length}',
+                          icon: Ph.playCircle,
+                          onPage: true,
+                          expand: false,
+                          onTap: _pick,
+                        ),
                     ],
                   ),
                 ),

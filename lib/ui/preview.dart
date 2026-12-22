@@ -19,11 +19,21 @@ class Preview extends StatefulWidget {
   /// Pictures everywhere; video and sound where the system has a player for
   /// apps. Windows and Linux use the default player instead.
   static bool canShow(ChoiceKind k, String path) {
-    if (k == ChoiceKind.image) return !path.toLowerCase().endsWith('.avif') && !path.toLowerCase().endsWith('.heic');
+    if (k == ChoiceKind.image)
+      return !path.toLowerCase().endsWith('.avif') &&
+          !path.toLowerCase().endsWith('.heic');
     final plays = Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
-    if (!plays || (k != ChoiceKind.video && k != ChoiceKind.videoOnly && k != ChoiceKind.audio)) return false;
+    if (!plays ||
+        (k != ChoiceKind.video &&
+            k != ChoiceKind.videoOnly &&
+            k != ChoiceKind.audio))
+      return false;
     // Apple's player knows neither of these boxes.
-    return Platform.isAndroid || !RegExp(r'\.(mkv|webm|opus|ogg|mka|avi)$', caseSensitive: false).hasMatch(path);
+    return Platform.isAndroid ||
+        !RegExp(
+          r'\.(mkv|webm|opus|ogg|mka|avi)$',
+          caseSensitive: false,
+        ).hasMatch(path);
   }
 
   @override
@@ -66,7 +76,8 @@ class _PreviewState extends State<Preview> {
     _hide?.cancel();
     if (_isAudio) return;
     _hide = Timer(const Duration(seconds: 3), () {
-      if (mounted && (_player?.value.isPlaying ?? false)) setState(() => _controls = false);
+      if (mounted && (_player?.value.isPlaying ?? false))
+        setState(() => _controls = false);
     });
   }
 
@@ -98,7 +109,10 @@ class _PreviewState extends State<Preview> {
                 AnimatedOpacity(
                   opacity: _controls ? 1 : 0,
                   duration: YfMotion.quick,
-                  child: IgnorePointer(ignoring: !_controls, child: _bars(context)),
+                  child: IgnorePointer(
+                    ignoring: !_controls,
+                    child: _bars(context),
+                  ),
                 ),
               ],
             ),
@@ -111,7 +125,15 @@ class _PreviewState extends State<Preview> {
   Widget _content(BuildContext context) {
     final i = widget.item;
     if (_isImage) {
-      return InteractiveViewer(maxScale: 8, child: Center(child: Image.file(File(i.path!), errorBuilder: (_, _, _) => _sorry(context))));
+      return InteractiveViewer(
+        maxScale: 8,
+        child: Center(
+          child: Image.file(
+            File(i.path!),
+            errorBuilder: (_, _, _) => _sorry(context),
+          ),
+        ),
+      );
     }
     if (_broken) return _sorry(context);
     final v = _player;
@@ -121,20 +143,38 @@ class _PreviewState extends State<Preview> {
           padding: const EdgeInsets.all(YfSpace.xxl),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 340, maxHeight: 340),
-            child: AspectRatio(aspectRatio: 1, child: Artwork(url: i.thumbnail, icon: Ph.musicNotes, radius: YfRadii.picture)),
+            child: AspectRatio(
+              aspectRatio: 1,
+              child: Artwork(
+                url: i.thumbnail,
+                icon: Ph.musicNotes,
+                radius: YfRadii.picture,
+              ),
+            ),
           ),
         ),
       );
     }
     if (v == null) return const Center(child: CircularProgressIndicator());
-    return Center(child: AspectRatio(aspectRatio: v.value.aspectRatio, child: VideoPlayer(v)));
+    return Center(
+      child: AspectRatio(
+        aspectRatio: v.value.aspectRatio,
+        child: VideoPlayer(v),
+      ),
+    );
   }
 
   Widget _sorry(BuildContext context) => YfEmpty(
     icon: Ph.filmStrip,
     title: 'yfdm can\'t play this one',
     detail: 'Another app on this device probably can.',
-    action: YfQuietButton(label: 'Open in another app', icon: Ph.arrowSquareOut, onPage: true, expand: false, onTap: () => openOutside(context, widget.item.path!)),
+    action: YfQuietButton(
+      label: 'Open in another app',
+      icon: Ph.arrowSquareOut,
+      onPage: true,
+      expand: false,
+      onTap: () => openOutside(context, widget.item.path!),
+    ),
   );
 
   Widget _bars(BuildContext context) {
@@ -152,10 +192,25 @@ class _PreviewState extends State<Preview> {
               child: Row(
                 spacing: YfSpace.s,
                 children: [
-                  YfIconButton(icon: Ph.x, label: 'Close', onTap: () => Navigator.of(context).pop()),
-                  Expanded(child: Text(widget.item.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: YfType.strong.copyWith(color: c.ink))),
+                  YfIconButton(
+                    icon: Ph.x,
+                    label: 'Close',
+                    onTap: () => Navigator.of(context).pop(),
+                  ),
+                  Expanded(
+                    child: Text(
+                      widget.item.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: YfType.strong.copyWith(color: c.ink),
+                    ),
+                  ),
                   Builder(
-                    builder: (context) => YfIconButton(icon: Ph.shareNetwork, label: 'Share', onTap: () => shareItems(context, [widget.item])),
+                    builder: (context) => YfIconButton(
+                      icon: Ph.shareNetwork,
+                      label: 'Share',
+                      onTap: () => shareItems(context, [widget.item]),
+                    ),
                   ),
                 ],
               ),
@@ -187,7 +242,10 @@ class _PreviewState extends State<Preview> {
                           },
                         ),
                         const SizedBox(width: YfSpace.m),
-                        Text(at < 1 ? '0:00' : fmt.duration(at), style: YfType.numberSmall.copyWith(color: c.ink)),
+                        Text(
+                          at < 1 ? '0:00' : fmt.duration(at),
+                          style: YfType.numberSmall.copyWith(color: c.ink),
+                        ),
                         Expanded(
                           child: Slider(
                             value: end <= 0 ? 0 : (at / end).clamp(0, 1),
@@ -197,7 +255,10 @@ class _PreviewState extends State<Preview> {
                             },
                           ),
                         ),
-                        Text(fmt.duration(end), style: YfType.numberSmall.copyWith(color: c.inkSoft)),
+                        Text(
+                          fmt.duration(end),
+                          style: YfType.numberSmall.copyWith(color: c.inkSoft),
+                        ),
                       ],
                     );
                   },

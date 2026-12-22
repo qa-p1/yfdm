@@ -2,8 +2,9 @@
 Type=Application
 Name=yfdm
 Comment=Download anything from any link
+Keywords=download;video;music;youtube;
 Exec=yfdm %u
-Icon=yfdm
+Icon=io.github.qap1.yfdm
 Terminal=false
 Categories=Network;FileTransfer;
 MimeType=x-scheme-handler/yfdm;

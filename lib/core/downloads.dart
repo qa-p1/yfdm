@@ -383,6 +383,11 @@ class Downloads extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setThumbnail(DownloadItem i, String url) {
+    i.thumbnail = url;
+    _changed();
+  }
+
   DownloadItem? byId(String id) {
     for (final i in items) {
       if (i.id == id) return i;

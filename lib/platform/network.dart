@@ -27,4 +27,6 @@ Future<void> watchNetwork(Downloads downloads) async {
 }
 
 bool isMetered(List<ConnectivityResult> r) =>
-    r.contains(ConnectivityResult.mobile) && !r.contains(ConnectivityResult.wifi) && !r.contains(ConnectivityResult.ethernet);
+    r.contains(ConnectivityResult.mobile) &&
+    !r.contains(ConnectivityResult.wifi) &&
+    !r.contains(ConnectivityResult.ethernet);

@@ -313,11 +313,23 @@ class Resolver {
   }
 
   /// Something [page] was playing in yfdm's browser.
-  Future<LinkResult> spotted(String url, {required String page, String? title}) async {
+  Future<LinkResult> spotted(
+    String url, {
+    required String page,
+    String? title,
+  }) async {
     final headers = {'Referer': page};
     final ext = _extOf(url, fallback: 'mp4');
     if (ext == 'm3u8') return streamResult(url, title: title, headers: headers);
-    final sound = const {'mp3', 'm4a', 'aac', 'ogg', 'opus', 'flac', 'wav'}.contains(ext);
+    final sound = const {
+      'mp3',
+      'm4a',
+      'aac',
+      'ogg',
+      'opus',
+      'flac',
+      'wav',
+    }.contains(ext);
     final c = Choice(
       key: 'm:1',
       kind: sound ? ChoiceKind.audio : ChoiceKind.video,
@@ -325,7 +337,14 @@ class Resolver {
       detail: ext.toUpperCase(),
       url: url,
       plan: EnginePlan(
-        parts: [PartData(kind: PartKindData.http, url: url, ext: ext, headers: headers)],
+        parts: [
+          PartData(
+            kind: PartKindData.http,
+            url: url,
+            ext: ext,
+            headers: headers,
+          ),
+        ],
         ext: ext,
       ),
     );

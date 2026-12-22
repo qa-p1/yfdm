@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Send to yfdm</title>
+<style>
+@font-face { font-family: Bricolage; src: url(Bricolage.ttf); font-weight: 200 800; font-stretch: 75% 100%; }
+:root { color-scheme: light dark; --bg: #e9edef; --card: #fff; --ink: #0e1a1f; --soft: #55646b; --accent: #0f8276; --on: #fff; --tint: #cdefe8; --deep: #06574f; }
+@media (prefers-color-scheme: dark) { :root { --bg: #071418; --card: #101f26; --ink: #e8f1f2; --soft: #9db0b6; --accent: #36d9c6; --on: #04211d; --tint: #143c37; --deep: #7be8da; } }
+* { box-sizing: border-box; }
+body { width: 340px; margin: 0; padding: 18px; background: var(--bg); color: var(--ink); font: 500 14px/1.4 Bricolage, system-ui, sans-serif; }
+h1 { font-size: 24px; font-weight: 750; font-stretch: 75%; letter-spacing: -.02em; margin: 0 0 14px; }
+h1 i { display: inline-block; width: 7px; height: 7px; margin-left: 3px; border-radius: 50%; background: var(--accent); }
+button { font: inherit; color: inherit; border: 0; width: 100%; text-align: left; cursor: pointer; border-radius: 18px; padding: 14px 18px; }
+button:focus-visible { outline: 2px solid var(--deep); outline-offset: 2px; }
+#page { background: var(--accent); color: var(--on); font-weight: 650; font-size: 15px; }
+h2 { font-size: 15px; font-weight: 700; margin: 18px 0 8px; }
+ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 260px; overflow: auto; }
+li button { background: var(--card); }
+li b, li span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+li b { font-weight: 650; }
+li span, p { color: var(--soft); font-size: 12.5px; }
+p { margin: 14px 0 0; }
+</style>
+<h1>yfdm<i></i></h1>
+<button id="page">Save from this page</button>
+<section id="found" hidden><h2>Playing here</h2><ul></ul></section>
+<p id="note">Opens yfdm on this computer.</p>
+<script src="send.js"></script>
+<script src="popup.js"></script>
+</html>

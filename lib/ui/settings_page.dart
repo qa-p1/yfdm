@@ -31,7 +31,10 @@ class _Live extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.core.settings;
-    return ListenableBuilder(listenable: s, builder: (context, _) => builder(context, s));
+    return ListenableBuilder(
+      listenable: s,
+      builder: (context, _) => builder(context, s),
+    );
   }
 }
 
@@ -56,14 +59,26 @@ class SettingsPage extends StatelessWidget {
           YfRow(
             icon: Ph.slidersHorizontal,
             title: 'New downloads',
-            detail: s.audioByDefault ? 'Audio, ${s.recipe.sound.label}' : 'Video, ${s.height == 0 ? 'best quality' : '${s.height}p'}, ${s.recipe.box.name.toUpperCase()}',
+            detail: s.audioByDefault
+                ? 'Audio, ${s.recipe.sound.label}'
+                : 'Video, ${s.height == 0 ? 'best quality' : '${s.height}p'}, ${s.recipe.box.name.toUpperCase()}',
             onTap: () => pushPage(context, const DefaultsPage()),
           ),
-          YfRow(icon: Ph.folder, title: 'Folders and names', detail: s.dir ?? core.downloads.usualDir, onTap: () => pushPage(context, const FoldersPage())),
+          YfRow(
+            icon: Ph.folder,
+            title: 'Folders and names',
+            detail: s.dir ?? core.downloads.usualDir,
+            onTap: () => pushPage(context, const FoldersPage()),
+          ),
           YfRow(
             icon: Ph.gauge,
             title: 'Queue and network',
-            detail: ['${s.atOnce} at once', if (s.speedLimit > 0) 'up to ${fmt.speed(s.speedLimit)}', if (s.scheduled) '${clock(s.scheduleFrom)} to ${clock(s.scheduleTo)}'].join(', '),
+            detail: [
+              '${s.atOnce} at once',
+              if (s.speedLimit > 0) 'up to ${fmt.speed(s.speedLimit)}',
+              if (s.scheduled)
+                '${clock(s.scheduleFrom)} to ${clock(s.scheduleTo)}',
+            ].join(', '),
             onTap: () => pushPage(context, const NetworkPage()),
           ),
           YfRow(
@@ -81,17 +96,36 @@ class SettingsPage extends StatelessWidget {
         ]),
         const YfSection('This app'),
         YfCard.rows([
-          YfSwitchRow(icon: Ph.bell, title: 'Tell me when it\'s done', detail: 'Also when something fails', value: s.notify, onChanged: (v) => s.notify = v),
+          YfSwitchRow(
+            icon: Ph.bell,
+            title: 'Tell me when it\'s done',
+            detail: 'Also when something fails',
+            value: s.notify,
+            onChanged: (v) => s.notify = v,
+          ),
           if (isDesktop) ...[
-            YfSwitchRow(icon: Ph.clipboardText, title: 'Watch for copied links', detail: 'Offers a link as soon as you copy it', value: s.watchClipboard, onChanged: (v) => s.watchClipboard = v),
+            YfSwitchRow(
+              icon: Ph.clipboardText,
+              title: 'Watch for copied links',
+              detail: 'Offers a link as soon as you copy it',
+              value: s.watchClipboard,
+              onChanged: (v) => s.watchClipboard = v,
+            ),
             YfSwitchRow(
               icon: Ph.tray,
               title: 'Keep running when closed',
-              detail: Platform.isMacOS ? 'yfdm stays in the menu bar' : 'yfdm stays in the tray',
+              detail: Platform.isMacOS
+                  ? 'yfdm stays in the menu bar'
+                  : 'yfdm stays in the tray',
               value: s.keepInTray,
               onChanged: (v) => s.keepInTray = v,
             ),
-            YfSwitchRow(icon: Ph.power, title: 'Open at login', value: s.startAtLogin, onChanged: (v) => s.startAtLogin = v),
+            YfSwitchRow(
+              icon: Ph.power,
+              title: 'Open at login',
+              value: s.startAtLogin,
+              onChanged: (v) => s.startAtLogin = v,
+            ),
           ],
         ]),
         const YfSection('Backup'),
@@ -101,7 +135,11 @@ class SettingsPage extends StatelessWidget {
             title: 'Save a backup',
             detail: 'Settings, followed lists and history. No sign-ins',
             onTap: () async {
-              final ok = await exportText(context, 'yfdm-backup.json', makeBackup(s, core.follows, core.history, core.version));
+              final ok = await exportText(
+                context,
+                'yfdm-backup.json',
+                makeBackup(s, core.follows, core.history, core.version),
+              );
               if (ok && context.mounted) showYfToast(context, 'Backup saved');
             },
           ),
@@ -111,7 +149,12 @@ class SettingsPage extends StatelessWidget {
             onTap: () async {
               final t = await importText(const ['json']);
               if (t == null || !context.mounted) return;
-              showYfToast(context, restoreBackup(t, s, core.follows, core.history) ? 'Backup restored' : 'That file isn\'t a yfdm backup');
+              showYfToast(
+                context,
+                restoreBackup(t, s, core.follows, core.history)
+                    ? 'Backup restored'
+                    : 'That file isn\'t a yfdm backup',
+              );
             },
           ),
         ]),
@@ -119,21 +162,43 @@ class SettingsPage extends StatelessWidget {
         const _Updates(),
         const YfSection('About'),
         YfCard.rows([
-          YfRow(icon: Ph.puzzlePiece, title: 'Browser extension', detail: 'Send links from Chrome, Edge, Brave and Firefox', onTap: () => _open('$_source#browser-extension')),
-          YfRow(icon: Ph.githubLogo, title: 'Source code', detail: 'Free and open, on GitHub', onTap: () => _open(_source)),
-          YfRow(icon: Ph.bug, title: 'Report a problem', onTap: () => _open('$_source/issues')),
+          YfRow(
+            icon: Ph.puzzlePiece,
+            title: 'Browser extension',
+            detail: 'Send links from Chrome, Edge, Brave and Firefox',
+            onTap: () => _open('$_source#browser-extension'),
+          ),
+          YfRow(
+            icon: Ph.githubLogo,
+            title: 'Source code',
+            detail: 'Free and open, on GitHub',
+            onTap: () => _open(_source),
+          ),
+          YfRow(
+            icon: Ph.bug,
+            title: 'Report a problem',
+            onTap: () => _open('$_source/issues'),
+          ),
           YfRow(
             icon: Ph.scroll,
             title: 'Licences',
-            onTap: () => showLicensePage(context: context, applicationName: 'yfdm', applicationVersion: core.version),
+            onTap: () => showLicensePage(
+              context: context,
+              applicationName: 'yfdm',
+              applicationVersion: core.version,
+            ),
           ),
         ]),
-        Text('yfdm ${core.version}. Please only download what you have the right to.', style: YfType.caption.copyWith(color: context.yf.inkSoft)),
+        Text(
+          'yfdm ${core.version}. Please only download what you have the right to.',
+          style: YfType.caption.copyWith(color: context.yf.inkSoft),
+        ),
       ],
     );
   });
 
-  static void _open(String url) => launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+  static void _open(String url) =>
+      launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
 }
 
 class _Updates extends StatefulWidget {
@@ -170,7 +235,9 @@ class _UpdatesState extends State<_Updates> {
     try {
       final u = await findAppUpdate(core.engine, core.version);
       _page = u?.page;
-      say = u == null ? 'You have the latest version' : 'Version ${u.version} is out. Tap to get it';
+      say = u == null
+          ? 'You have the latest version'
+          : 'Version ${u.version} is out. Tap to get it';
     } catch (_) {
       say = 'GitHub can\'t be reached right now';
     }
@@ -187,8 +254,14 @@ class _UpdatesState extends State<_Updates> {
     final core = context.core;
     String say;
     try {
-      final v = await updateExtractor(core.engine, core.version, Directory.systemTemp.path);
-      say = v == null ? 'You have the latest version' : '$v is ready. It takes over when yfdm restarts';
+      final v = await updateExtractor(
+        core.engine,
+        core.version,
+        Directory.systemTemp.path,
+      );
+      say = v == null
+          ? 'You have the latest version'
+          : '$v is ready. It takes over when yfdm restarts';
     } catch (_) {
       say = 'The update couldn\'t be fetched right now';
     }
@@ -203,12 +276,27 @@ class _UpdatesState extends State<_Updates> {
   @override
   Widget build(BuildContext context) => _Live(
     (context, s) => YfCard.rows([
-      YfSwitchRow(icon: Ph.arrowsClockwise, title: 'Look for updates by itself', detail: 'Once a day', value: s.checkUpdates, onChanged: (v) => s.checkUpdates = v),
-      YfRow(icon: Ph.downloadSimple, title: 'yfdm', detail: _appBusy ? 'Looking' : _app ?? 'Version ${context.core.version}', onTap: _appBusy ? null : _checkApp),
+      YfSwitchRow(
+        icon: Ph.arrowsClockwise,
+        title: 'Look for updates by itself',
+        detail: 'Once a day',
+        value: s.checkUpdates,
+        onChanged: (v) => s.checkUpdates = v,
+      ),
+      YfRow(
+        icon: Ph.downloadSimple,
+        title: 'yfdm',
+        detail: _appBusy
+            ? 'Looking'
+            : _app ?? 'Version ${context.core.version}',
+        onTap: _appBusy ? null : _checkApp,
+      ),
       YfRow(
         icon: Ph.plugsConnected,
         title: 'Site support',
-        detail: _toolBusy ? 'Looking' : _tool ?? (_version == null ? 'yt-dlp' : 'yt-dlp $_version'),
+        detail: _toolBusy
+            ? 'Looking'
+            : _tool ?? (_version == null ? 'yt-dlp' : 'yt-dlp $_version'),
         onTap: _toolBusy ? null : _checkTool,
       ),
     ]),
@@ -224,18 +312,43 @@ class DefaultsPage extends StatelessWidget {
     return YfPage(
       title: 'New downloads',
       children: [
-        YfCard.rows([YfSwitchRow(icon: Ph.lightning, title: 'One tap', detail: 'Start right away with these choices, without asking', value: s.oneTap, onChanged: (v) => s.oneTap = v)]),
+        YfCard.rows([
+          YfSwitchRow(
+            icon: Ph.lightning,
+            title: 'One tap',
+            detail: 'Start right away with these choices, without asking',
+            value: s.oneTap,
+            onChanged: (v) => s.oneTap = v,
+          ),
+        ]),
         YfCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: YfSpace.l,
             children: [
-              YfSegmented<bool>(values: const [false, true], labels: const ['Video', 'Audio'], value: audio, onChanged: (v) => s.audioByDefault = v),
+              YfSegmented<bool>(
+                values: const [false, true],
+                labels: const ['Video', 'Audio'],
+                value: audio,
+                onChanged: (v) => s.audioByDefault = v,
+              ),
               if (audio)
                 SoundChooser(recipe: s.recipe, onChanged: (r) => s.recipe = r)
               else
-                Labelled('Quality', note: 'Or the nearest below it.', child: HeightChips(value: s.height, onChanged: (h) => s.height = h)),
-              RecipeEditor(recipe: s.recipe, kind: s.defaultKind, defaults: true, onChanged: (r) => s.recipe = r),
+                Labelled(
+                  'Quality',
+                  note: 'Or the nearest below it.',
+                  child: HeightChips(
+                    value: s.height,
+                    onChanged: (h) => s.height = h,
+                  ),
+                ),
+              RecipeEditor(
+                recipe: s.recipe,
+                kind: s.defaultKind,
+                defaults: true,
+                onChanged: (r) => s.recipe = r,
+              ),
             ],
           ),
         ),
@@ -247,10 +360,15 @@ class DefaultsPage extends StatelessWidget {
                 icon: Ph.scissors,
                 title: e.value,
                 value: s.skipKinds.contains(e.key),
-                onChanged: (v) => s.skipKinds = v ? {...s.skipKinds, e.key} : ({...s.skipKinds}..remove(e.key)),
+                onChanged: (v) => s.skipKinds = v
+                    ? {...s.skipKinds, e.key}
+                    : ({...s.skipKinds}..remove(e.key)),
               ),
           ]),
-          Text('Marked by viewers on SponsorBlock. yfdm never tells it which video you chose.', style: YfType.caption.copyWith(color: context.yf.inkSoft)),
+          Text(
+            'Marked by viewers on SponsorBlock. yfdm never tells it which video you chose.',
+            style: YfType.caption.copyWith(color: context.yf.inkSoft),
+          ),
         ],
       ],
     );
@@ -273,8 +391,16 @@ class FoldersPage extends StatelessWidget {
             spacing: YfSpace.m,
             children: [
               Text(now, style: YfType.title.copyWith(color: context.yf.ink)),
-              YfPrimaryButton(label: 'Choose another folder', icon: Ph.folderOpen, onTap: () => Navigator.of(context).pop(false)),
-              YfQuietButton(label: 'Back to the usual folder', icon: Ph.arrowCounterClockwise, onTap: () => Navigator.of(context).pop(true)),
+              YfPrimaryButton(
+                label: 'Choose another folder',
+                icon: Ph.folderOpen,
+                onTap: () => Navigator.of(context).pop(false),
+              ),
+              YfQuietButton(
+                label: 'Back to the usual folder',
+                icon: Ph.arrowCounterClockwise,
+                onTap: () => Navigator.of(context).pop(true),
+              ),
             ],
           ),
         );
@@ -290,29 +416,70 @@ class FoldersPage extends StatelessWidget {
       children: [
         if (canChooseFolder)
           YfCard.rows([
-            YfRow(icon: Ph.folder, title: 'Everything', detail: s.dir ?? usual, onTap: () => pick((d) => s.dir = d, s.dir)),
+            YfRow(
+              icon: Ph.folder,
+              title: 'Everything',
+              detail: s.dir ?? usual,
+              onTap: () => pick((d) => s.dir = d, s.dir),
+            ),
             for (final (k, icon, title) in const [
               (ChoiceKind.video, Ph.filmStrip, 'Videos'),
               (ChoiceKind.audio, Ph.waveform, 'Audio'),
               (ChoiceKind.image, Ph.image, 'Pictures'),
               (ChoiceKind.file, Ph.file, 'Other files'),
             ])
-              YfRow(icon: icon, title: title, detail: s.dirFor(k) ?? 'With everything else', onTap: () => pick((d) => s.setDirFor(k, d), s.dirFor(k))),
+              YfRow(
+                icon: icon,
+                title: title,
+                detail: s.dirFor(k) ?? 'With everything else',
+                onTap: () => pick((d) => s.setDirFor(k, d), s.dirFor(k)),
+              ),
           ])
         else
-          YfCard.rows([const YfRow(icon: Ph.folder, title: 'On My iPhone, yfdm', detail: 'Find your files in the Files app')]),
-        YfCard.rows([YfSwitchRow(icon: Ph.folders, title: 'A folder for each playlist', value: s.listFolders, onChanged: (v) => s.listFolders = v)]),
+          YfCard.rows([
+            const YfRow(
+              icon: Ph.folder,
+              title: 'On My iPhone, yfdm',
+              detail: 'Find your files in the Files app',
+            ),
+          ]),
+        YfCard.rows([
+          YfSwitchRow(
+            icon: Ph.folders,
+            title: 'A folder for each playlist',
+            value: s.listFolders,
+            onChanged: (v) => s.listFolders = v,
+          ),
+        ]),
         const YfSection('File names'),
-        _NameCard(title: 'One video or song', value: s.fileName, usual: Settings.defaultName, onChanged: (v) => s.fileName = v),
-        _NameCard(title: 'In a playlist', value: s.listFileName, usual: Settings.defaultListName, onChanged: (v) => s.listFileName = v),
-        Text('A word with nothing to fill in disappears. Names already on disk stay.', style: YfType.caption.copyWith(color: c.inkSoft)),
+        _NameCard(
+          title: 'One video or song',
+          value: s.fileName,
+          usual: Settings.defaultName,
+          onChanged: (v) => s.fileName = v,
+        ),
+        _NameCard(
+          title: 'In a playlist',
+          value: s.listFileName,
+          usual: Settings.defaultListName,
+          onChanged: (v) => s.listFileName = v,
+        ),
+        Text(
+          'A word with nothing to fill in disappears. Names already on disk stay.',
+          style: YfType.caption.copyWith(color: c.inkSoft),
+        ),
       ],
     );
   });
 }
 
 class _NameCard extends StatefulWidget {
-  const _NameCard({required this.title, required this.value, required this.usual, required this.onChanged});
+  const _NameCard({
+    required this.title,
+    required this.value,
+    required this.usual,
+    required this.onChanged,
+  });
   final String title;
   final String value;
   final String usual;
@@ -393,7 +560,8 @@ class _NameCardState extends State<_NameCard> {
               scroll: true,
               choices: [
                 for (final e in nameWords.entries)
-                  if (!_text.text.contains('{${e.key}}')) YfChoice(e.key, e.value, icon: Ph.plus),
+                  if (!_text.text.contains('{${e.key}}'))
+                    YfChoice(e.key, e.value, icon: Ph.plus),
               ],
               value: null,
               onChanged: _add,
@@ -411,7 +579,10 @@ class NetworkPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _Live((context, s) {
     Future<void> time(int now, void Function(int) set) async {
-      final t = await showTimePicker(context: context, initialTime: TimeOfDay(hour: now ~/ 60, minute: now % 60));
+      final t = await showTimePicker(
+        context: context,
+        initialTime: TimeOfDay(hour: now ~/ 60, minute: now % 60),
+      );
       if (t != null) set(t.hour * 60 + t.minute);
     }
 
@@ -421,12 +592,31 @@ class NetworkPage extends StatelessWidget {
         YfCard(
           child: Column(
             children: [
-              YfSliderRow(label: 'At once', value: s.atOnce.toDouble(), min: 1, max: 10, unit: '', labelWidth: 110, onChanged: (v) => s.atOnce = v.round()),
-              YfSliderRow(label: 'Connections', value: s.connections.toDouble(), min: 1, max: 16, unit: '', labelWidth: 110, onChanged: (v) => s.connections = v.round()),
+              YfSliderRow(
+                label: 'At once',
+                value: s.atOnce.toDouble(),
+                min: 1,
+                max: 10,
+                unit: '',
+                labelWidth: 110,
+                onChanged: (v) => s.atOnce = v.round(),
+              ),
+              YfSliderRow(
+                label: 'Connections',
+                value: s.connections.toDouble(),
+                min: 1,
+                max: 16,
+                unit: '',
+                labelWidth: 110,
+                onChanged: (v) => s.connections = v.round(),
+              ),
             ],
           ),
         ),
-        Text('Connections are per file. More can be faster, but some sites don\'t like it.', style: YfType.caption.copyWith(color: context.yf.inkSoft)),
+        Text(
+          'Connections are per file. More can be faster, but some sites don\'t like it.',
+          style: YfType.caption.copyWith(color: context.yf.inkSoft),
+        ),
         YfCard.rows([
           YfRow(
             icon: Ph.gauge,
@@ -437,14 +627,45 @@ class NetworkPage extends StatelessWidget {
               if (v != null) s.speedLimit = v;
             },
           ),
-          if (isPhone) YfSwitchRow(icon: Ph.wifiHigh, title: 'Only on Wi-Fi', detail: 'Mobile data stays untouched', value: s.wifiOnly, onChanged: (v) => s.wifiOnly = v),
-          YfSwitchRow(icon: Ph.play, title: 'Carry on by itself', detail: 'After a restart or a lost connection', value: s.autoResume, onChanged: (v) => s.autoResume = v),
+          if (isPhone)
+            YfSwitchRow(
+              icon: Ph.wifiHigh,
+              title: 'Only on Wi-Fi',
+              detail: 'Mobile data stays untouched',
+              value: s.wifiOnly,
+              onChanged: (v) => s.wifiOnly = v,
+            ),
+          YfSwitchRow(
+            icon: Ph.play,
+            title: 'Carry on by itself',
+            detail: 'After a restart or a lost connection',
+            value: s.autoResume,
+            onChanged: (v) => s.autoResume = v,
+          ),
         ]),
         YfCard.rows([
-          YfSwitchRow(icon: Ph.clock, title: 'Only at certain hours', detail: isPhone ? 'yfdm must be open or already downloading' : 'yfdm must be running', value: s.scheduled, onChanged: (v) => s.scheduled = v),
+          YfSwitchRow(
+            icon: Ph.clock,
+            title: 'Only at certain hours',
+            detail: isPhone
+                ? 'yfdm must be open or already downloading'
+                : 'yfdm must be running',
+            value: s.scheduled,
+            onChanged: (v) => s.scheduled = v,
+          ),
           if (s.scheduled) ...[
-            YfRow(icon: Ph.play, title: 'From', detail: clock(s.scheduleFrom), onTap: () => time(s.scheduleFrom, (v) => s.scheduleFrom = v)),
-            YfRow(icon: Ph.pause, title: 'Until', detail: clock(s.scheduleTo), onTap: () => time(s.scheduleTo, (v) => s.scheduleTo = v)),
+            YfRow(
+              icon: Ph.play,
+              title: 'From',
+              detail: clock(s.scheduleFrom),
+              onTap: () => time(s.scheduleFrom, (v) => s.scheduleFrom = v),
+            ),
+            YfRow(
+              icon: Ph.pause,
+              title: 'Until',
+              detail: clock(s.scheduleTo),
+              onTap: () => time(s.scheduleTo, (v) => s.scheduleTo = v),
+            ),
           ],
         ]),
         const YfCard(child: _Proxy()),
@@ -458,7 +679,11 @@ String? cleanProxy(String s) {
   final t = s.trim();
   if (t.isEmpty) return '';
   final u = Uri.tryParse(t.contains('://') ? t : 'http://$t');
-  if (u == null || u.host.isEmpty || !const {'http', 'https', 'socks5', 'socks5h'}.contains(u.scheme)) return null;
+  if (u == null ||
+      u.host.isEmpty ||
+      t.contains(RegExp(r'\s')) ||
+      !const {'http', 'https', 'socks5', 'socks5h'}.contains(u.scheme))
+    return null;
   return '$u';
 }
 
@@ -488,7 +713,10 @@ class _ProxyState extends State<_Proxy> {
     context.core.settings.proxy = v;
     Extractor.instance.proxy = v.isEmpty ? null : v;
     FocusManager.instance.primaryFocus?.unfocus();
-    showYfToast(context, v.isEmpty ? 'No proxy' : 'Downloads go through ${Uri.parse(v).host}');
+    showYfToast(
+      context,
+      v.isEmpty ? 'No proxy' : 'Downloads go through ${Uri.parse(v).host}',
+    );
   }
 
   @override
@@ -511,7 +739,9 @@ class SignInsPage extends StatefulWidget {
   static String? count(YfdmCore core) {
     if (isDesktop) {
       final b = core.settings.browser;
-      return b == null ? null : 'From ${browsers.firstWhere((x) => x.$1 == b, orElse: () => (b, b)).$2}';
+      return b == null
+          ? null
+          : 'From ${browsers.firstWhere((x) => x.$1 == b, orElse: () => (b, b)).$2}';
     }
     final n = core.signIns.sites.length;
     return n == 0 ? null : (n == 1 ? core.signIns.sites.first : '$n sites');
@@ -544,14 +774,20 @@ class _SignInsPageState extends State<SignInsPage> {
       return YfPage(
         title: 'Sign-ins',
         children: [
-          Text('Some things are only shown to signed-in people. yfdm can use the sign-ins of your own browser on this computer.', style: YfType.body.copyWith(color: c.inkSoft)),
+          Text(
+            'Some things are only shown to signed-in people. yfdm can use the sign-ins of your own browser on this computer.',
+            style: YfType.body.copyWith(color: c.inkSoft),
+          ),
           YfCard(
             child: Labelled(
               'Browser',
               note: 'Firefox works best. Chrome and Edge often refuse, on Windows most of all, and must be closed first.',
               child: YfChips<String?>(
                 inCard: true,
-                choices: [const YfChoice(null, 'None'), for (final (id, name) in browsers) YfChoice(id, name)],
+                choices: [
+                  const YfChoice(null, 'None'),
+                  for (final (id, name) in browsers) YfChoice(id, name),
+                ],
                 value: s.browser,
                 onChanged: (b) => useBrowser(core, b),
               ),
@@ -564,7 +800,10 @@ class _SignInsPageState extends State<SignInsPage> {
     return YfPage(
       title: 'Sign-ins',
       children: [
-        Text('Some things are only shown to signed-in people. Sign in once and yfdm can fetch them. It stays on this phone.', style: YfType.body.copyWith(color: c.inkSoft)),
+        Text(
+          'Some things are only shown to signed-in people. Sign in once and yfdm can fetch them. It stays on this phone.',
+          style: YfType.body.copyWith(color: c.inkSoft),
+        ),
         if (sites.isNotEmpty)
           YfCard.rows([
             for (final x in sites)

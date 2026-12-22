@@ -6,50 +6,64 @@ import 'package:flutter/services.dart';
 
 import 'resolver.dart';
 
+/// One or more links from outside. The browser extension also says which page
+/// a stream was playing on, because some sites want to know.
+class Incoming {
+  const Incoming(this.text, {this.page, this.title});
+  final String text;
+  final String? page;
+  final String? title;
+}
+
 /// Links arriving from outside: the share sheet, yfdm:// links, drops.
 class Intake {
   Intake._();
   static final instance = Intake._();
 
-  final _links = StreamController<String>.broadcast();
-  final _early = <String>[];
+  final _links = StreamController<Incoming>.broadcast();
+  final _early = <Incoming>[];
   bool _hasListener = false;
   static const _channel = MethodChannel('yfdm/intake');
 
-  Stream<String> get links {
+  Stream<Incoming> get links {
     _hasListener = true;
     // Replay anything that arrived before the UI was ready.
     Future.microtask(() {
-      for (final u in _early) {
-        _links.add(u);
-      }
-      _early.clear();
+      _early
+        ..forEach(_links.add)
+        ..clear();
     });
     return _links.stream;
   }
 
   void push(String? text) {
-    if (text == null) return;
-    // Several links stay together: they open as a batch.
-    final several = text.startsWith('yfdm:') ? const <String>[] : extractUrls(text);
-    final url = several.length > 1
-        ? several.join('\n')
-        : _fromDeepLink(text) ?? extractUrl(text);
-    if (url == null) return;
-    if (_hasListener) {
-      _links.add(url);
-    } else {
-      _early.add(url);
-    }
+    final i = text == null ? null : parse(text);
+    if (i != null) _hasListener ? _links.add(i) : _early.add(i);
   }
 
-  static String? _fromDeepLink(String text) {
+  /// Null when there is no link in [text].
+  static Incoming? parse(String text) {
     final u = Uri.tryParse(text.trim());
-    if (u == null || u.scheme != 'yfdm') return null;
-    final q = u.queryParameters['url'] ?? u.queryParameters['text'];
-    if (q == null) return null;
-    final all = extractUrls(q);
-    return all.length > 1 ? all.join('\n') : extractUrl(q);
+    if (u != null && u.scheme == 'yfdm') {
+      final q = u.queryParameters;
+      final links = _linksIn(q['url'] ?? q['text'] ?? '');
+      final page = q['page'];
+      return links == null
+          ? null
+          : Incoming(
+              links,
+              page: page == null ? null : extractUrl(page),
+              title: q['title'],
+            );
+    }
+    final links = _linksIn(text);
+    return links == null ? null : Incoming(links);
+  }
+
+  /// Several links stay together: they open as a batch.
+  static String? _linksIn(String text) {
+    final all = extractUrls(text);
+    return all.length > 1 ? all.join('\n') : extractUrl(text);
   }
 
   Future<void> start() async {

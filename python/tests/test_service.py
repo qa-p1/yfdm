@@ -105,6 +105,17 @@ class ServiceTest(unittest.TestCase):
         ])
         self.assertEqual(yfdm_service._subtitles({}), [])
 
+    def test_thumbnail_is_one_that_exists(self):
+        best = yfdm_service._best_thumbnail
+        self.assertEqual(best({'thumbnail': 'x', 'thumbnails': [
+            {'url': 'small', 'width': 10, 'height': 10},
+            {'url': 'big', 'width': 100, 'height': 50},
+            {'url': 'guess', 'preference': 9},
+        ]}), 'big')
+        self.assertEqual(best({'thumbnail': 'x', 'thumbnails': [{'url': 'guess'}]}), 'x')
+        self.assertIsNone(best({}))
+        self.assertEqual(best({'thumbnail': '/a.jpg', 'webpage_url': 'https://x.example/b/c'}), 'https://x.example/a.jpg')
+
     def test_chapters(self):
         got = yfdm_service._chapters({'chapters': [{'start_time': 0, 'end_time': 5, 'title': 'Intro'},
                                                    {'start_time': 5, 'end_time': 9}]})

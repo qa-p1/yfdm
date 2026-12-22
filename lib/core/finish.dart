@@ -103,6 +103,7 @@ class Finisher {
     void Function(double fraction)? onProgress,
     Stopper? stopper,
   }) async {
+    Directory(job.work).createSync(recursive: true);
     final r = job.recipe;
     var main = job.pieces
         .where((x) => x.role == PartRole.main || x.role == PartRole.video)

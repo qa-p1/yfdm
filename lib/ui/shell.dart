@@ -28,7 +28,7 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   int _index = 0;
-  StreamSubscription<String>? _links;
+  StreamSubscription<Incoming>? _links;
   final _inner = GlobalKey<NavigatorState>();
 
   static const _items = [
@@ -42,13 +42,12 @@ class _AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
-    _links = Intake.instance.links.listen((text) {
+    _links = Intake.instance.links.listen((i) {
       if (!mounted) return;
-      final urls = extractUrls(text);
-      if (urls.length > 1) {
-        pushPage(context, BatchPage(text: text));
+      if (extractUrls(i.text).length > 1) {
+        pushPage(context, BatchPage(text: i.text));
       } else {
-        openLink(context, urls.firstOrNull ?? text);
+        openLink(context, i.text, page: i.page, title: i.title);
       }
     });
   }
@@ -65,7 +64,8 @@ class _AppShellState extends State<AppShell> {
       PageRouteBuilder<void>(
         transitionDuration: context.yfCalm ? Duration.zero : YfMotion.quick,
         pageBuilder: (_, _, _) => _place(i),
-        transitionsBuilder: (_, a, _, child) => FadeTransition(opacity: a, child: child),
+        transitionsBuilder: (_, a, _, child) =>
+            FadeTransition(opacity: a, child: child),
       ),
       (_) => false,
     );
@@ -82,14 +82,25 @@ class _AppShellState extends State<AppShell> {
   @override
   Widget build(BuildContext context) {
     final core = context.core;
-    if (!context.yfWide) return isPhone ? const Home() : const DropLinks(child: Home());
+    if (!context.yfWide)
+      return isPhone ? const Home() : const DropLinks(child: Home());
     return Scaffold(
       body: DropLinks(
         child: CallbackShortcuts(
           bindings: {
-            for (var i = 0; i < _items.length; i++) SingleActivator(LogicalKeyboardKey(0x31 + i), control: true): () => _go(i),
-            const SingleActivator(LogicalKeyboardKey.comma, control: true): () => _go(4),
-            const SingleActivator(LogicalKeyboardKey.comma, meta: true): () => _go(4),
+            for (var i = 0; i < _items.length; i++)
+              SingleActivator(
+                LogicalKeyboardKey(0x31 + i),
+                control: true,
+              ): () =>
+                  _go(i),
+            const SingleActivator(
+              LogicalKeyboardKey.comma,
+              control: true,
+            ): () =>
+                _go(4),
+            const SingleActivator(LogicalKeyboardKey.comma, meta: true): () =>
+                _go(4),
           },
           child: ListenableBuilder(
             listenable: core.downloads,
@@ -102,7 +113,11 @@ class _AppShellState extends State<AppShell> {
               footer: const _Footer(),
               child: child!,
             ),
-            child: Navigator(key: _inner, onGenerateRoute: (_) => MaterialPageRoute<void>(builder: (_) => _place(_index))),
+            child: Navigator(
+              key: _inner,
+              onGenerateRoute: (_) =>
+                  MaterialPageRoute<void>(builder: (_) => _place(_index)),
+            ),
           ),
         ),
       ),
@@ -129,8 +144,20 @@ class _Footer extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(title, maxLines: 1, style: YfType.strong.copyWith(color: c.ink, fontFeatures: const [FontFeature.tabularFigures()])),
-              Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: YfType.caption.copyWith(color: c.inkSoft)),
+              Text(
+                title,
+                maxLines: 1,
+                style: YfType.strong.copyWith(
+                  color: c.ink,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              Text(
+                detail,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: YfType.caption.copyWith(color: c.inkSoft),
+              ),
             ],
           ),
         ),
@@ -143,8 +170,19 @@ class _Footer extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: YfSpace.m,
           children: [
-            line(Ph.gauge, now > 0 ? fmt.speed(now) : 'Idle', s.speedLimit == 0 ? 'No speed limit' : 'Limit ${fmt.speed(s.speedLimit)}'),
-            if (free != null) line(Ph.hardDrives, '${fmt.bytes(free)} free', 'On the download drive'),
+            line(
+              Ph.gauge,
+              now > 0 ? fmt.speed(now) : 'Idle',
+              s.speedLimit == 0
+                  ? 'No speed limit'
+                  : 'Limit ${fmt.speed(s.speedLimit)}',
+            ),
+            if (free != null)
+              line(
+                Ph.hardDrives,
+                '${fmt.bytes(free)} free',
+                'On the download drive',
+              ),
             YfQuietButton(
               label: 'Limit speed',
               onTap: () async {

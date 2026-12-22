@@ -24,7 +24,8 @@ import 'link_sheet.dart';
 import 'settings_page.dart';
 import 'words.dart';
 
-void pushPage(BuildContext context, Widget page) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+void pushPage(BuildContext context, Widget page) =>
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 
 class Home extends StatefulWidget {
   const Home({super.key, this.onLibrary});
@@ -49,7 +50,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _field.addListener(() => setState(() {}));
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkClipboard());
-    if (isDesktop) _watch = Timer.periodic(const Duration(seconds: 2), (_) => _onTick());
+    if (isDesktop)
+      _watch = Timer.periodic(const Duration(seconds: 2), (_) => _onTick());
   }
 
   @override
@@ -77,7 +79,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     try {
       final data = await Clipboard.getData(Clipboard.kTextPlain);
       final url = extractUrl(data?.text ?? '');
-      if (!mounted || url == null || url == _dismissed || url == _copied) return;
+      if (!mounted || url == null || url == _dismissed || url == _copied)
+        return;
       if (context.core.downloads.items.any((i) => i.sourceUrl == url)) return;
       setState(() => _copied = url);
     } catch (_) {
@@ -124,8 +127,16 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final core = context.core;
     return CallbackShortcuts(
       bindings: {
-        SingleActivator(LogicalKeyboardKey.keyV, control: !Platform.isMacOS, meta: Platform.isMacOS): _paste,
-        SingleActivator(LogicalKeyboardKey.keyL, control: !Platform.isMacOS, meta: Platform.isMacOS): _focus.requestFocus,
+        SingleActivator(
+          LogicalKeyboardKey.keyV,
+          control: !Platform.isMacOS,
+          meta: Platform.isMacOS,
+        ): _paste,
+        SingleActivator(
+          LogicalKeyboardKey.keyL,
+          control: !Platform.isMacOS,
+          meta: Platform.isMacOS,
+        ): _focus.requestFocus,
       },
       child: Focus(
         autofocus: isDesktop,
@@ -140,10 +151,23 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Widget _page(BuildContext context, YfdmCore core) {
     final d = core.downloads;
     final wide = context.yfWide;
-    final working = [for (final i in d.items) if (i.isWorking) i]..sort((a, b) => a.order.compareTo(b.order));
+    final working = [
+      for (final i in d.items)
+        if (i.isWorking) i,
+    ]..sort((a, b) => a.order.compareTo(b.order));
     final queue = d.queue;
-    final stopped = [for (final i in d.items) if (i.state == ItemState.paused || i.state == ItemState.failed) i];
-    final done = [for (final i in d.items) if (i.state == ItemState.done) i]..sort((a, b) => (b.finished ?? b.created).compareTo(a.finished ?? a.created));
+    final stopped = [
+      for (final i in d.items)
+        if (i.state == ItemState.paused || i.state == ItemState.failed) i,
+    ];
+    final done =
+        [
+          for (final i in d.items)
+            if (i.state == ItemState.done) i,
+        ]..sort(
+          (a, b) =>
+              (b.finished ?? b.created).compareTo(a.finished ?? a.created),
+        );
     final empty = d.items.isEmpty;
     final hold = d.hold;
     final active = d.activeCount;
@@ -157,20 +181,47 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             children: [
               YfWordmark('yfdm', live: working.isNotEmpty),
               const Spacer(),
-              if (d.totalSpeed > 0) ...[_SpeedPill(d.totalSpeed), const SizedBox(width: YfSpace.s)],
-              YfIconButton(icon: Ph.books, label: 'Library', color: context.yf.surface, onTap: () => pushPage(context, const LibraryPage())),
+              if (d.totalSpeed > 0) ...[
+                _SpeedPill(d.totalSpeed),
+                const SizedBox(width: YfSpace.s),
+              ],
+              YfIconButton(
+                icon: Ph.books,
+                label: 'Library',
+                color: context.yf.surface,
+                onTap: () => pushPage(context, const LibraryPage()),
+              ),
               const SizedBox(width: YfSpace.s),
-              YfIconButton(icon: Ph.gearSix, label: 'Settings', color: context.yf.surface, onTap: () => pushPage(context, const SettingsPage())),
+              YfIconButton(
+                icon: Ph.gearSix,
+                label: 'Settings',
+                color: context.yf.surface,
+                onTap: () => pushPage(context, const SettingsPage()),
+              ),
             ],
           ),
         if (empty) ...[
           SizedBox(height: wide ? 28 : 18),
-          Semantics(header: true, child: Text('Drop a link.\nTake it with you.', style: YfType.display.copyWith(color: context.yf.ink))),
-          Text('Videos, songs, files and whole pages, from anywhere on the web.', style: YfType.body.copyWith(color: context.yf.inkSoft)),
+          Semantics(
+            header: true,
+            child: Text(
+              'Drop a link.\nTake it with you.',
+              style: YfType.display.copyWith(color: context.yf.ink),
+            ),
+          ),
+          Text(
+            'Videos, songs, files and whole pages, from anywhere on the web.',
+            style: YfType.body.copyWith(color: context.yf.inkSoft),
+          ),
           const SizedBox(height: YfSpace.xs),
         ] else if (wide)
           const YfTopBar(title: 'Downloads', back: false),
-        _LinkField(controller: _field, focus: _focus, onSubmit: _submit, onPaste: _paste),
+        _LinkField(
+          controller: _field,
+          focus: _focus,
+          onSubmit: _submit,
+          onPaste: _paste,
+        ),
         if (_copied != null)
           _Copied(
             url: _copied!,
@@ -187,29 +238,67 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             child: Row(
               spacing: YfSpace.m,
               children: [
-                Icon(switch (hold) { Hold.paused => Ph.pause, Hold.offline => Ph.wifiSlash, Hold.wifi => Ph.wifiHigh, Hold.schedule => Ph.clock }, color: context.yf.accentText, size: 21),
+                Icon(
+                  switch (hold) {
+                    Hold.paused => Ph.pause,
+                    Hold.offline => Ph.wifiSlash,
+                    Hold.wifi => Ph.wifiHigh,
+                    Hold.schedule => Ph.clock,
+                  },
+                  color: context.yf.accentText,
+                  size: 21,
+                ),
                 Expanded(
                   child: Text(
-                    hold == Hold.schedule ? 'Starts at ${clock(core.settings.scheduleFrom)}' : holdText(hold),
+                    hold == Hold.schedule
+                        ? 'Starts at ${clock(core.settings.scheduleFrom)}'
+                        : holdText(hold),
                     style: YfType.strong.copyWith(color: context.yf.accentText),
                   ),
                 ),
-                if (hold == Hold.paused) YfQuietButton(label: 'Resume', expand: false, onTap: d.resumeAll),
+                if (hold == Hold.paused)
+                  YfQuietButton(
+                    label: 'Resume',
+                    expand: false,
+                    onTap: d.resumeAll,
+                  ),
               ],
             ),
           ),
         if (active > 0) ...[
           YfSection(
             'Downloading',
-            note: [if (working.isNotEmpty) '${working.length} of $active', if (wide) fmt.speed(d.totalSpeed)].where((s) => s.isNotEmpty).join(', '),
-            trailing: hold == Hold.paused ? null : YfQuietButton(label: 'Pause all', icon: Ph.pause, expand: false, onPage: true, onTap: d.pauseAll),
+            note: [
+              if (working.isNotEmpty) '${working.length} of $active',
+              if (wide) fmt.speed(d.totalSpeed),
+            ].where((s) => s.isNotEmpty).join(', '),
+            trailing: hold == Hold.paused
+                ? null
+                : YfQuietButton(
+                    label: 'Pause all',
+                    icon: Ph.pause,
+                    expand: false,
+                    onPage: true,
+                    onTap: d.pauseAll,
+                  ),
           ),
           _tiles(context, working, hold),
           if (queue.length == 1) _tiles(context, queue, hold),
           if (queue.length > 1) _Queue(items: queue, hold: hold),
         ],
         if (stopped.isNotEmpty) ...[
-          YfSection('Stopped', trailing: failed > 1 ? YfQuietButton(label: 'Try all again', icon: Ph.arrowClockwise, expand: false, onPage: true, onTap: d.retryFailed) : null),
+          YfSection(
+            'Stopped',
+            trailing: failed > 1
+                ? YfQuietButton(
+                    label: 'Try all again',
+                    icon: Ph.arrowClockwise,
+                    expand: false,
+                    onPage: true,
+                    onTap: d.retryFailed,
+                  )
+                : null,
+          ),
           _tiles(context, stopped, hold),
         ],
         if (done.isNotEmpty) ...[
@@ -221,7 +310,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     icon: Ph.books,
                     expand: false,
                     onPage: true,
-                    onTap: widget.onLibrary ?? () => pushPage(context, const LibraryPage()),
+                    onTap:
+                        widget.onLibrary ??
+                        () => pushPage(context, const LibraryPage()),
                   )
                 : null,
           ),
@@ -230,26 +321,34 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         if (empty) ...[
           const SizedBox(height: 40),
           const _Rings(),
-          Text(isPhone ? 'Or share a link from any app to yfdm.' : 'Or drop a link anywhere on this window.', style: YfType.caption.copyWith(color: context.yf.inkSoft)),
+          Text(
+            isPhone
+                ? 'Or share a link from any app to yfdm.'
+                : 'Or drop a link anywhere on this window.',
+            style: YfType.caption.copyWith(color: context.yf.inkSoft),
+          ),
         ],
       ],
     );
   }
 
-  Widget _tiles(BuildContext context, List<DownloadItem> items, Hold? hold) => Column(
-    spacing: YfSpace.cards,
-    children: [
-      for (final i in items)
-        ItemTile(
-          key: ValueKey(i.id),
-          item: i,
-          hold: hold,
-          onTap: () => i.state == ItemState.done ? openItem(context, i) : showItemSheet(context, i),
-          onMenu: () => showItemSheet(context, i),
-          onAction: () => primaryAction(context, i),
-        ),
-    ],
-  );
+  Widget _tiles(BuildContext context, List<DownloadItem> items, Hold? hold) =>
+      Column(
+        spacing: YfSpace.cards,
+        children: [
+          for (final i in items)
+            ItemTile(
+              key: ValueKey(i.id),
+              item: i,
+              hold: hold,
+              onTap: () => i.state == ItemState.done
+                  ? openItem(context, i)
+                  : showItemSheet(context, i),
+              onMenu: () => showItemSheet(context, i),
+              onAction: () => primaryAction(context, i),
+            ),
+        ],
+      );
 }
 
 /// Waiting downloads, in an order the user can drag.
@@ -273,18 +372,38 @@ class _Queue extends StatelessWidget {
           buildDefaultDragHandles: false,
           itemCount: shown.length,
           onReorderItem: (from, to) => d.moveInQueue(shown[from].id, to),
-          proxyDecorator: (child, _, _) => Material(color: Colors.transparent, child: child),
+          proxyDecorator: (child, _, _) =>
+              Material(color: Colors.transparent, child: child),
           itemBuilder: (context, n) {
             final i = shown[n];
             final tile = Padding(
               padding: const EdgeInsets.only(bottom: YfSpace.cards),
-              child: ItemTile(item: i, hold: hold, onTap: () => showItemSheet(context, i), onAction: () => primaryAction(context, i)),
+              child: ItemTile(
+                item: i,
+                hold: hold,
+                onTap: () => showItemSheet(context, i),
+                onAction: () => primaryAction(context, i),
+              ),
             );
-            return isPhone ? ReorderableDelayedDragStartListener(key: ValueKey(i.id), index: n, child: tile) : ReorderableDragStartListener(key: ValueKey(i.id), index: n, child: tile);
+            return isPhone
+                ? ReorderableDelayedDragStartListener(
+                    key: ValueKey(i.id),
+                    index: n,
+                    child: tile,
+                  )
+                : ReorderableDragStartListener(
+                    key: ValueKey(i.id),
+                    index: n,
+                    child: tile,
+                  );
           },
         ),
         Text(
-          items.length > shown.length ? 'And ${items.length - shown.length} more. ' : (isPhone ? 'Hold one to move it in the queue.' : 'Drag to change the order.'),
+          items.length > shown.length
+              ? 'And ${items.length - shown.length} more. '
+              : (isPhone
+                    ? 'Hold one to move it in the queue.'
+                    : 'Drag to change the order.'),
           style: YfType.caption.copyWith(color: context.yf.inkSoft),
         ),
       ],
@@ -310,7 +429,10 @@ class _SpeedPill extends StatelessWidget {
             height: 7,
             decoration: BoxDecoration(color: c.accent, shape: BoxShape.circle),
           ),
-          Text(fmt.speed(speed), style: YfType.numberSmall.copyWith(color: c.ink)),
+          Text(
+            fmt.speed(speed),
+            style: YfType.numberSmall.copyWith(color: c.ink),
+          ),
         ],
       ),
     );
@@ -318,7 +440,12 @@ class _SpeedPill extends StatelessWidget {
 }
 
 class _LinkField extends StatelessWidget {
-  const _LinkField({required this.controller, required this.focus, required this.onSubmit, required this.onPaste});
+  const _LinkField({
+    required this.controller,
+    required this.focus,
+    required this.onSubmit,
+    required this.onPaste,
+  });
   final TextEditingController controller;
   final FocusNode focus;
   final VoidCallback onSubmit;
@@ -342,7 +469,12 @@ class _LinkField extends StatelessWidget {
         color: typed ? c.accent : c.accentSoft,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-          child: Text(typed ? 'Get it' : 'Paste', style: YfType.strong.copyWith(color: typed ? c.onAccent : c.accentText)),
+          child: Text(
+            typed ? 'Get it' : 'Paste',
+            style: YfType.strong.copyWith(
+              color: typed ? c.onAccent : c.accentText,
+            ),
+          ),
         ),
       ),
     );
@@ -350,7 +482,11 @@ class _LinkField extends StatelessWidget {
 }
 
 class _Copied extends StatelessWidget {
-  const _Copied({required this.url, required this.onOpen, required this.onClose});
+  const _Copied({
+    required this.url,
+    required this.onOpen,
+    required this.onClose,
+  });
   final String url;
   final VoidCallback onOpen;
   final VoidCallback onClose;
@@ -369,8 +505,16 @@ class _Copied extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('You copied a link', style: YfType.strong.copyWith(color: c.ink)),
-                Text(hostLabel(url), maxLines: 1, overflow: TextOverflow.ellipsis, style: YfType.caption.copyWith(color: c.inkSoft)),
+                Text(
+                  'You copied a link',
+                  style: YfType.strong.copyWith(color: c.ink),
+                ),
+                Text(
+                  hostLabel(url),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: YfType.caption.copyWith(color: c.inkSoft),
+                ),
               ],
             ),
           ),
@@ -391,8 +535,12 @@ class _Shortcuts extends StatelessWidget {
     scroll: true,
     choices: [
       YfChoice(BatchPage.new, 'Many links', icon: Ph.listPlus),
-      if (BrowserPage.available) YfChoice(BrowserPage.new, 'Browser', icon: Ph.globe),
-      if (!wide) ...[YfChoice(FollowingPage.new, 'Following', icon: Ph.bell), YfChoice(ConvertPage.new, 'Convert', icon: Ph.arrowsClockwise)],
+      if (BrowserPage.available)
+        YfChoice(BrowserPage.new, 'Browser', icon: Ph.globe),
+      if (!wide) ...[
+        YfChoice(FollowingPage.new, 'Following', icon: Ph.bell),
+        YfChoice(ConvertPage.new, 'Convert', icon: Ph.arrowsClockwise),
+      ],
     ],
     value: null,
     onChanged: (make) => pushPage(context, make()),
@@ -406,7 +554,9 @@ class _Rings extends StatelessWidget {
   Widget build(BuildContext context) => ExcludeSemantics(
     child: SizedBox(
       height: 120,
-      child: CustomPaint(painter: _RingsPainter(context.yf.accent, context.yf.line)),
+      child: CustomPaint(
+        painter: _RingsPainter(context.yf.accent, context.yf.line),
+      ),
     ),
   );
 }
@@ -428,7 +578,13 @@ class _RingsPainter extends CustomPainter {
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = i == 0 ? 2.5 : 1.2
-          ..color = i == 0 ? accent : Color.lerp(accent, line, i / 5)!.withValues(alpha: 1 - i * 0.13),
+          ..color = i == 0
+              ? accent
+              : Color.lerp(
+                  accent,
+                  line,
+                  i / 5,
+                )!.withValues(alpha: 1 - i * 0.13),
       );
     }
     canvas.drawCircle(c, 7, Paint()..color = accent);
@@ -455,7 +611,19 @@ class _DropLinksState extends State<DropLinks> {
     final media = <String>[];
     for (final f in d.files) {
       final ext = f.path.split('.').last.toLowerCase();
-      if (const {'mp4', 'mkv', 'mov', 'webm', 'avi', 'mp3', 'm4a', 'flac', 'wav', 'opus', 'ogg'}.contains(ext)) {
+      if (const {
+        'mp4',
+        'mkv',
+        'mov',
+        'webm',
+        'avi',
+        'mp3',
+        'm4a',
+        'flac',
+        'wav',
+        'opus',
+        'ogg',
+      }.contains(ext)) {
         media.add(f.path);
         continue;
       }
@@ -497,7 +665,12 @@ class _DropLinksState extends State<DropLinks> {
                 duration: YfMotion.quick,
                 child: ColoredBox(
                   color: c.accentSoft,
-                  child: Center(child: Text('Drop it', style: YfType.display.copyWith(color: c.accentText))),
+                  child: Center(
+                    child: Text(
+                      'Drop it',
+                      style: YfType.display.copyWith(color: c.accentText),
+                    ),
+                  ),
                 ),
               ),
             ),

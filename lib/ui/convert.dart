@@ -22,9 +22,14 @@ class ConvertPage extends StatefulWidget {
 class _ConvertPageState extends State<ConvertPage> {
   late final _files = widget.files.toList();
   late bool _audio = !_hasVideo || widget.files.isEmpty;
-  Recipe _recipe = const Recipe(sound: SoundFormat.mp3, cover: false, tags: false);
+  Recipe _recipe = const Recipe(
+    sound: SoundFormat.mp3,
+    cover: false,
+    tags: false,
+  );
 
-  static bool _isAudio(String f) => audioExts.contains(p.extension(f).replaceFirst('.', '').toLowerCase());
+  static bool _isAudio(String f) =>
+      audioExts.contains(p.extension(f).replaceFirst('.', '').toLowerCase());
   bool get _hasVideo => _files.any((f) => !_isAudio(f));
 
   Future<void> _choose() async {
@@ -38,7 +43,11 @@ class _ConvertPageState extends State<ConvertPage> {
 
   void _start() {
     final n = _files.length;
-    context.core.downloads.convert(_files, _audio ? ChoiceKind.audio : ChoiceKind.video, _recipe);
+    context.core.downloads.convert(
+      _files,
+      _audio ? ChoiceKind.audio : ChoiceKind.video,
+      _recipe,
+    );
     setState(_files.clear);
     showYfToast(context, 'Converting ${count(n, 'file')}');
     if (Navigator.of(context).canPop()) Navigator.of(context).pop();
@@ -65,7 +74,11 @@ class _ConvertPageState extends State<ConvertPage> {
             icon: Ph.arrowsClockwise,
             title: 'Turn one file into another',
             detail: 'Take the song out of a video, cut a clip, or change the format. The original stays as it is.',
-            action: YfPrimaryButton(label: 'Choose files', icon: Ph.folderOpen, onTap: _choose),
+            action: YfPrimaryButton(
+              label: 'Choose files',
+              icon: Ph.folderOpen,
+              onTap: _choose,
+            ),
           ),
         ] else ...[
           YfCard.rows([
@@ -74,22 +87,49 @@ class _ConvertPageState extends State<ConvertPage> {
                 icon: _isAudio(f) ? Ph.waveform : Ph.filmStrip,
                 title: p.basename(f),
                 detail: isDesktop ? p.dirname(f) : null,
-                trailing: YfIconButton(icon: Ph.x, label: 'Take off', onTap: () => setState(() => _files.remove(f))),
+                trailing: YfIconButton(
+                  icon: Ph.x,
+                  label: 'Take off',
+                  onTap: () => setState(() => _files.remove(f)),
+                ),
               ),
           ]),
-          YfQuietButton(label: 'Add more files', icon: Ph.plus, onPage: true, onTap: _choose),
+          YfQuietButton(
+            label: 'Add more files',
+            icon: Ph.plus,
+            onPage: true,
+            onTap: _choose,
+          ),
           YfCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: YfSpace.l,
               children: [
-                if (_hasVideo) YfSegmented<bool>(values: const [true, false], labels: const ['Only the sound', 'Video'], value: _audio, onChanged: (v) => setState(() => _audio = v)),
-                if (_audio) SoundChooser(recipe: _recipe, onChanged: (r) => setState(() => _recipe = r)),
-                RecipeEditor(recipe: _recipe, kind: _audio ? ChoiceKind.audio : ChoiceKind.video, local: true, onChanged: (r) => setState(() => _recipe = r)),
+                if (_hasVideo)
+                  YfSegmented<bool>(
+                    values: const [true, false],
+                    labels: const ['Only the sound', 'Video'],
+                    value: _audio,
+                    onChanged: (v) => setState(() => _audio = v),
+                  ),
+                if (_audio)
+                  SoundChooser(
+                    recipe: _recipe,
+                    onChanged: (r) => setState(() => _recipe = r),
+                  ),
+                RecipeEditor(
+                  recipe: _recipe,
+                  kind: _audio ? ChoiceKind.audio : ChoiceKind.video,
+                  local: true,
+                  onChanged: (r) => setState(() => _recipe = r),
+                ),
               ],
             ),
           ),
-          Text('New files go to ${context.core.downloads.folderFor(_audio ? ChoiceKind.audio : ChoiceKind.video)}', style: YfType.caption.copyWith(color: c.inkSoft)),
+          Text(
+            'New files go to ${context.core.downloads.folderFor(_audio ? ChoiceKind.audio : ChoiceKind.video)}',
+            style: YfType.caption.copyWith(color: c.inkSoft),
+          ),
         ],
       ],
     );

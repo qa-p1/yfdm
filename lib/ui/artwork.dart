@@ -8,7 +8,21 @@ import '../core/downloads.dart';
 import '../core/models.dart';
 
 /// Where artwork comes from (swapped out in previews and tests).
-ImageProvider Function(String url) artworkImage = (url) => url.startsWith('http') ? NetworkImage(url) : FileImage(File(url));
+ImageProvider Function(String url) artworkImage = (url) =>
+    url.startsWith('http')
+    ? NetworkImage(url)
+    : FileImage(
+        File(
+          url.startsWith(stillMark)
+              ? p.join(stillsDir, url.substring(stillMark.length))
+              : url,
+        ),
+      );
+
+/// Pictures yfdm made itself are kept by name only: on iPhones the folder
+/// they are in moves with every update.
+const stillMark = 'still:';
+String stillsDir = '';
 
 const videoExts = {'mp4', 'mkv', 'mov', 'webm', 'm4v', 'avi', 'ts', '3gp'};
 const audioExts = {'mp3', 'm4a', 'flac', 'wav', 'ogg', 'opus', 'aac', 'mka'};
@@ -32,7 +46,14 @@ IconData iconFor(ChoiceKind k, {String? ext}) => switch (k) {
   ChoiceKind.file => switch ((ext ?? '').toLowerCase()) {
     'zip' || 'rar' || '7z' || 'tar' || 'gz' || 'xz' => Ph.fileZip,
     'pdf' => Ph.filePdf,
-    'apk' || 'exe' || 'msi' || 'dmg' || 'deb' || 'rpm' || 'appimage' || 'ipa' => Ph.package,
+    'apk' ||
+    'exe' ||
+    'msi' ||
+    'dmg' ||
+    'deb' ||
+    'rpm' ||
+    'appimage' ||
+    'ipa' => Ph.package,
     final e when videoExts.contains(e) => Ph.filmStrip,
     final e when audioExts.contains(e) => Ph.waveform,
     final e when imageExts.contains(e) => Ph.image,
@@ -48,7 +69,14 @@ IconData iconOf(DownloadItem i) {
 
 /// Artwork with a calm placeholder and a soft fade-in.
 class Artwork extends StatelessWidget {
-  const Artwork({super.key, this.url, required this.icon, this.radius = YfRadii.quiet, this.size, this.fit = BoxFit.cover});
+  const Artwork({
+    super.key,
+    this.url,
+    required this.icon,
+    this.radius = YfRadii.quiet,
+    this.size,
+    this.fit = BoxFit.cover,
+  });
   final String? url;
   final IconData icon;
   final double radius;
@@ -63,7 +91,9 @@ class Artwork extends StatelessWidget {
     final s = size;
     final placeholder = ColoredBox(
       color: c.accentSoft,
-      child: Center(child: Icon(icon, size: s == null ? 34 : s * 0.44, color: c.accentText)),
+      child: Center(
+        child: Icon(icon, size: s == null ? 34 : s * 0.44, color: c.accentText),
+      ),
     );
     final u = url;
     return ClipRRect(
@@ -74,7 +104,11 @@ class Artwork extends StatelessWidget {
         child: u == null || u.isEmpty
             ? placeholder
             : Image(
-                image: ResizeImage.resizeIfNeeded(s == null ? 960 : (s * 3).round(), null, artworkImage(u)),
+                image: ResizeImage.resizeIfNeeded(
+                  s == null ? 960 : (s * 3).round(),
+                  null,
+                  artworkImage(u),
+                ),
                 fit: fit,
                 excludeFromSemantics: true,
                 errorBuilder: (_, _, _) => placeholder,
@@ -84,7 +118,11 @@ class Artwork extends StatelessWidget {
                         fit: StackFit.passthrough,
                         children: [
                           Positioned.fill(child: placeholder),
-                          AnimatedOpacity(opacity: frame == null ? 0 : 1, duration: YfMotion.standard, child: child),
+                          AnimatedOpacity(
+                            opacity: frame == null ? 0 : 1,
+                            duration: YfMotion.standard,
+                            child: child,
+                          ),
                         ],
                       ),
               ),

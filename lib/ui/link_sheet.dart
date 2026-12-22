@@ -22,9 +22,14 @@ import 'sign_in.dart';
 import 'words.dart';
 
 /// Opens the sheet for [url], or starts right away when the user prefers that.
-Future<void> openLink(BuildContext context, String url) async {
+Future<void> openLink(
+  BuildContext context,
+  String url, {
+  String? page,
+  String? title,
+}) async {
   final core = context.core;
-  if (core.settings.oneTap) {
+  if (core.settings.oneTap && page == null) {
     final known = core.downloads.isKnown(url, core.settings.defaultKind);
     if (!known) {
       core.downloads.addLinks([PlaylistEntry(title: '', url: url)]);
@@ -32,7 +37,11 @@ Future<void> openLink(BuildContext context, String url) async {
       return;
     }
   }
-  await showYfSheet<void>(context, scrolls: false, builder: (_) => LinkSheet(url: url));
+  await showYfSheet<void>(
+    context,
+    scrolls: false,
+    builder: (_) => LinkSheet(url: url, page: page, title: title),
+  );
 }
 
 class LinkSheet extends StatefulWidget {
@@ -86,9 +95,20 @@ class _LinkSheetState extends State<LinkSheet> {
     LinkResult r;
     try {
       final resolver = context.core.resolver;
-      r = widget.page == null ? await resolver.resolve(widget.url, limit: limit) : await resolver.spotted(widget.url, page: widget.page!, title: widget.title);
+      r = widget.page == null
+          ? await resolver.resolve(widget.url, limit: limit)
+          : await resolver.spotted(
+              widget.url,
+              page: widget.page!,
+              title: widget.title,
+            );
     } catch (e) {
-      r = LinkResult(url: widget.url, kind: LinkKind.problem, issue: Issue.unreachable, detail: '$e');
+      r = LinkResult(
+        url: widget.url,
+        kind: LinkKind.problem,
+        issue: Issue.unreachable,
+        detail: '$e',
+      );
     }
     if (!mounted) return;
     final s = context.core.settings;
@@ -97,10 +117,13 @@ class _LinkSheetState extends State<LinkSheet> {
       _busyMore = false;
       final tabs = _tabs(r);
       if (tabs.isNotEmpty) {
-        _tab = s.audioByDefault && tabs.contains(_Tab.audio) ? _Tab.audio : tabs.first;
+        _tab = s.audioByDefault && tabs.contains(_Tab.audio)
+            ? _Tab.audio
+            : tabs.first;
       }
       final want = s.height == 0 ? 99999 : s.height;
-      Choice? near(List<Choice> l) => l.where((c) => (c.height ?? 0) <= want).firstOrNull ?? l.lastOrNull;
+      Choice? near(List<Choice> l) =>
+          l.where((c) => (c.height ?? 0) <= want).firstOrNull ?? l.lastOrNull;
       _video = near(r.video);
       _silent = near(r.videoOnly);
       if (r.kind == LinkKind.playlist) {
@@ -111,7 +134,15 @@ class _LinkSheetState extends State<LinkSheet> {
       // Only what this video has can be ticked here.
       if (r.subtitles.isNotEmpty) {
         _recipe = _recipe.copyWith(
-          subtitles: _recipe.subtitles.where((w) => r.subtitles.any((x) => x.lang == w.replaceFirst('~', '') && x.auto == w.startsWith('~'))).toList(),
+          subtitles: _recipe.subtitles
+              .where(
+                (w) => r.subtitles.any(
+                  (x) =>
+                      x.lang == w.replaceFirst('~', '') &&
+                      x.auto == w.startsWith('~'),
+                ),
+              )
+              .toList(),
         );
       }
     });
@@ -130,7 +161,12 @@ class _LinkSheetState extends State<LinkSheet> {
     final r = _r!;
     switch (_tab) {
       case _Tab.audio:
-        return r.formats?.audio(lang: _lang, richest: _recipe.sound != SoundFormat.original) ?? _sound ?? r.audio.firstOrNull;
+        return r.formats?.audio(
+              lang: _lang,
+              richest: _recipe.sound != SoundFormat.original,
+            ) ??
+            _sound ??
+            r.audio.firstOrNull;
       case _Tab.silent:
         return _silent;
       case _Tab.video:
@@ -138,7 +174,14 @@ class _LinkSheetState extends State<LinkSheet> {
         final f = r.formats, h = v?.height;
         if (v == null || f == null || h == null || _lang == null) return v;
         final bits = v.key.split(':');
-        return f.video(h, pick: bits.length > 2 && !bits[2].startsWith('@') ? bits[2] : null, lang: _lang) ?? v;
+        return f.video(
+              h,
+              pick: bits.length > 2 && !bits[2].startsWith('@')
+                  ? bits[2]
+                  : null,
+              lang: _lang,
+            ) ??
+            v;
       case _Tab.images || _Tab.files:
         return null;
     }
@@ -181,7 +224,11 @@ class _LinkSheetState extends State<LinkSheet> {
       numbers: [for (final i in picked) i + 1],
       count: r.entries.length,
     );
-    _close(n == 0 ? 'You already have all of these' : '${count(n, 'download')} added');
+    _close(
+      n == 0
+          ? 'You already have all of these'
+          : '${count(n, 'download')} added',
+    );
   }
 
   @override
@@ -206,7 +253,8 @@ class _LinkSheetState extends State<LinkSheet> {
   Widget _single(BuildContext context, LinkResult r) {
     final c = context.yf;
     final tabs = _tabs(r);
-    final media = _tab == _Tab.video || _tab == _Tab.audio || _tab == _Tab.silent;
+    final media =
+        _tab == _Tab.video || _tab == _Tab.audio || _tab == _Tab.silent;
     final choice = media ? _choice : null;
     final nothing = tabs.isEmpty;
     final kind = switch (_tab) {
@@ -214,7 +262,8 @@ class _LinkSheetState extends State<LinkSheet> {
       _Tab.silent => ChoiceKind.videoOnly,
       _ => ChoiceKind.video,
     };
-    final known = media && !nothing && context.core.downloads.isKnown(r.url, kind);
+    final known =
+        media && !nothing && context.core.downloads.isKnown(r.url, kind);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -226,7 +275,11 @@ class _LinkSheetState extends State<LinkSheet> {
               spacing: YfSpace.l,
               children: [
                 _Header(r: r),
-                if (known) const _Note(Ph.checkCircle, 'You already downloaded this. It will be saved again.'),
+                if (known)
+                  const _Note(
+                    Ph.checkCircle,
+                    'You already downloaded this. It will be saved again.',
+                  ),
                 if (r.issue != null) _IssueCard(r: r, onSignIn: _signIn),
                 if (tabs.length > 1)
                   YfSegmented<_Tab>(
@@ -247,27 +300,74 @@ class _LinkSheetState extends State<LinkSheet> {
                       _ticked.clear();
                     }),
                   ),
-                if (_tab == _Tab.video && r.video.isNotEmpty) QualityGrid(choices: r.video, selected: _match(r.video, _video), onSelect: (x) => setState(() => _video = x)),
-                if (_tab == _Tab.silent) QualityGrid(choices: r.videoOnly, selected: _match(r.videoOnly, _silent), onSelect: (x) => setState(() => _silent = x)),
-                if (_tab == _Tab.audio && r.formats == null && r.audio.length > 1)
-                  QualityGrid(choices: r.audio, selected: _sound ?? r.audio.first, onSelect: (x) => setState(() => _sound = x)),
-                if (_tab == _Tab.audio) SoundChooser(recipe: _recipe, onChanged: (x) => setState(() => _recipe = x)),
-                if (_tab == _Tab.images && r.images.isNotEmpty)
-                  _ImageGrid(images: r.images, ticked: _ticked, onTap: (i) => setState(() => _ticked.contains(i) ? _ticked.remove(i) : _ticked.add(i))),
-                if (_tab == _Tab.files && r.files.isNotEmpty)
-                  _FileList(files: r.files, ticked: _ticked, onTap: (i) => setState(() => _ticked.contains(i) ? _ticked.remove(i) : _ticked.add(i))),
-                if (choice != null && !nothing) ...[
-                  Text(
-                    [
-                      if (_tab != _Tab.audio) '${choice.detail}. ' else if (choice.detail.isNotEmpty) 'From ${choice.detail}. ',
-                      if (r.isLive) 'Live: it records until the stream ends or you stop it.',
-                    ].join().trim(),
-                    style: YfType.caption.copyWith(color: c.inkSoft),
+                if (_tab == _Tab.video && r.video.isNotEmpty)
+                  QualityGrid(
+                    choices: r.video,
+                    selected: _match(r.video, _video),
+                    onSelect: (x) => setState(() => _video = x),
                   ),
+                if (_tab == _Tab.silent)
+                  QualityGrid(
+                    choices: r.videoOnly,
+                    selected: _match(r.videoOnly, _silent),
+                    onSelect: (x) => setState(() => _silent = x),
+                  ),
+                if (_tab == _Tab.audio &&
+                    r.formats == null &&
+                    r.audio.length > 1)
+                  QualityGrid(
+                    choices: r.audio,
+                    selected: _sound ?? r.audio.first,
+                    onSelect: (x) => setState(() => _sound = x),
+                  ),
+                if (_tab == _Tab.audio)
+                  SoundChooser(
+                    recipe: _recipe,
+                    onChanged: (x) => setState(() => _recipe = x),
+                  ),
+                if (_tab == _Tab.images && r.images.isNotEmpty)
+                  _ImageGrid(
+                    images: r.images,
+                    ticked: _ticked,
+                    onTap: (i) => setState(
+                      () => _ticked.contains(i)
+                          ? _ticked.remove(i)
+                          : _ticked.add(i),
+                    ),
+                  ),
+                if (_tab == _Tab.files && r.files.isNotEmpty)
+                  _FileList(
+                    files: r.files,
+                    ticked: _ticked,
+                    onTap: (i) => setState(
+                      () => _ticked.contains(i)
+                          ? _ticked.remove(i)
+                          : _ticked.add(i),
+                    ),
+                  ),
+                if (choice != null && !nothing) ...[
+                  if (r.isLive ||
+                      (_tab == _Tab.audio
+                          ? choice.detail.isNotEmpty
+                          : choice.size != null))
+                    Text(
+                      [
+                        if (_tab != _Tab.audio && choice.size != null)
+                          '${choice.detail}. '
+                        else if (_tab == _Tab.audio && choice.detail.isNotEmpty)
+                          'From ${choice.detail}. ',
+                        if (r.isLive) 'Live: it records until the stream ends or you stop it.',
+                      ].join().trim(),
+                      style: YfType.caption.copyWith(color: c.inkSoft),
+                    ),
                   if (_more)
                     _options(context, r, kind)
                   else
-                    YfQuietButton(label: 'More choices', icon: Ph.slidersHorizontal, onTap: () => setState(() => _more = true)),
+                    YfQuietButton(
+                      label: 'More choices',
+                      icon: Ph.slidersHorizontal,
+                      onTap: () => setState(() => _more = true),
+                    ),
                 ],
                 if (r.page != null && !r.hasMedia)
                   YfRow(
@@ -288,12 +388,24 @@ class _LinkSheetState extends State<LinkSheet> {
           media
               ? YfPrimaryButton(
                   label: switch (_tab) {
-                    _Tab.audio => _recipe.sound == SoundFormat.original ? 'Download audio' : 'Download ${_recipe.sound.label}',
-                    _ => r.isLive ? 'Record ${choice?.label ?? ''}' : 'Download ${choice?.label ?? ''}',
+                    _Tab.audio =>
+                      _recipe.sound == SoundFormat.original
+                          ? 'Download audio'
+                          : 'Download ${_recipe.sound.label}',
+                    _ =>
+                      r.isLive
+                          ? 'Record${named(choice)}'
+                          : 'Download${named(choice)}',
                   },
                   icon: r.isLive ? PhFill.record : PhBold.arrowDown,
                   // Another format has another size.
-                  trailing: choice?.size == null || _recipe.trimmed || (_tab == _Tab.audio && _recipe.sound != SoundFormat.original) ? null : fmt.bytes(choice!.size),
+                  trailing:
+                      choice?.size == null ||
+                          _recipe.trimmed ||
+                          (_tab == _Tab.audio &&
+                              _recipe.sound != SoundFormat.original)
+                      ? null
+                      : fmt.bytes(choice!.size),
                   onTap: choice == null ? null : _start,
                 )
               : _tickedButton(context, r),
@@ -302,18 +414,28 @@ class _LinkSheetState extends State<LinkSheet> {
   }
 
   /// The tile for a choice that may carry a codec on top.
-  static Choice? _match(List<Choice> list, Choice? c) => list.where((x) => x.height == c?.height && (x.height != null || x == c)).firstOrNull;
+  static Choice? _match(List<Choice> list, Choice? c) => list
+      .where((x) => x.height == c?.height && (x.height != null || x == c))
+      .firstOrNull;
 
   Widget _tickedButton(BuildContext context, LinkResult r) {
     final list = _tab == _Tab.images ? r.images : r.files;
     final word = _tab == _Tab.images ? 'picture' : 'file';
     if (list.length == 1 && _ticked.isEmpty) _ticked.add(0);
     if (_ticked.isEmpty) {
-      return YfPrimaryButton(label: 'Select all ${list.length}', icon: Ph.checks, onTap: () => setState(() => _ticked.addAll([for (var i = 0; i < list.length; i++) i])));
+      return YfPrimaryButton(
+        label: 'Select all ${list.length}',
+        icon: Ph.checks,
+        onTap: () => setState(
+          () => _ticked.addAll([for (var i = 0; i < list.length; i++) i]),
+        ),
+      );
     }
     final size = _ticked.fold<int>(0, (s, i) => s + (list[i].size ?? 0));
     return YfPrimaryButton(
-      label: list.length == 1 ? 'Download' : 'Download ${count(_ticked.length, word)}',
+      label: list.length == 1
+          ? 'Download'
+          : 'Download ${count(_ticked.length, word)}',
       icon: PhBold.arrowDown,
       trailing: size == 0 ? null : fmt.bytes(size),
       onTap: _start,
@@ -324,7 +446,9 @@ class _LinkSheetState extends State<LinkSheet> {
     final f = r.formats;
     final current = _tab == _Tab.silent ? _silent : _video;
     final h = current?.height;
-    final picks = f == null || h == null || _tab == _Tab.audio ? const <dynamic>[] : f.picks(h, silentOnly: _tab == _Tab.silent);
+    final picks = f == null || h == null || _tab == _Tab.audio
+        ? const <dynamic>[]
+        : f.picks(h, silentOnly: _tab == _Tab.silent);
     final bits = current?.key.split(':') ?? const [];
     final pick = bits.length > 2 ? bits[2] : null;
     final sounds = f?.sounds ?? const [];
@@ -338,9 +462,17 @@ class _LinkSheetState extends State<LinkSheet> {
             'Picture',
             child: YfChips<String>(
               inCard: true,
-              choices: [for (final x in f!.picks(h!, silentOnly: _tab == _Tab.silent)) YfChoice(x.id, x.label)],
-              value: pick ?? f.picks(h, silentOnly: _tab == _Tab.silent).first.id,
-              onChanged: (id) => setState(() => _tab == _Tab.silent ? _silent = f.silent(h, pick: id) : _video = f.video(h, pick: id)),
+              choices: [
+                for (final x in f!.picks(h!, silentOnly: _tab == _Tab.silent))
+                  YfChoice(x.id, x.label),
+              ],
+              value:
+                  pick ?? f.picks(h, silentOnly: _tab == _Tab.silent).first.id,
+              onChanged: (id) => setState(
+                () => _tab == _Tab.silent
+                    ? _silent = f.silent(h, pick: id)
+                    : _video = f.video(h, pick: id),
+              ),
             ),
           ),
         if (sounds.length > 1 && _tab != _Tab.silent)
@@ -348,7 +480,15 @@ class _LinkSheetState extends State<LinkSheet> {
             'Language',
             child: YfChips<String?>(
               inCard: true,
-              choices: [for (final s in sounds) YfChoice(s.lang, s.lang == null ? 'Original' : '${languageName(s.lang!)}${s.original ? ', original' : ''}')],
+              choices: [
+                for (final s in sounds)
+                  YfChoice(
+                    s.lang,
+                    s.lang == null
+                        ? 'Original'
+                        : '${languageName(s.lang!)}${s.original ? ', original' : ''}',
+                  ),
+              ],
               value: _lang ?? sounds.first.lang,
               onChanged: (l) => setState(() => _lang = l),
             ),
@@ -361,12 +501,21 @@ class _LinkSheetState extends State<LinkSheet> {
             final open = x.box == VideoBox.webm && _recipe.box != VideoBox.webm;
             _recipe = x;
             if (open && f != null && h != null && _tab == _Tab.video) {
-              final p = f.picks(h).where((p) => p.codec == 'VP9' || p.codec == 'AV1').firstOrNull;
+              final p = f
+                  .picks(h)
+                  .where((p) => p.codec == 'VP9' || p.codec == 'AV1')
+                  .firstOrNull;
               if (p != null) _video = f.video(h, pick: p.id);
             }
           }),
         ),
-        Labelled('Name', child: YfField(controller: _name, hint: r.title ?? 'As the site calls it')),
+        Labelled(
+          'Name',
+          child: YfField(
+            controller: _name,
+            hint: r.title ?? 'As the site calls it',
+          ),
+        ),
         if (canChooseFolder)
           YfRow(
             icon: Ph.folder,
@@ -387,7 +536,8 @@ class _LinkSheetState extends State<LinkSheet> {
     final c = context.yf;
     final shown = [
       for (var i = 0; i < r.entries.length; i++)
-        if (_find.isEmpty || r.entries[i].title.toLowerCase().contains(_find)) i,
+        if (_find.isEmpty || r.entries[i].title.toLowerCase().contains(_find))
+          i,
     ];
     final all = shown.isNotEmpty && shown.every(_ticked.contains);
     final followed = context.core.follows.isFollowed(r.url);
@@ -404,12 +554,21 @@ class _LinkSheetState extends State<LinkSheet> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   spacing: YfSpace.m,
                   children: [
-                    Text(r.title ?? 'Playlist', maxLines: 2, overflow: TextOverflow.ellipsis, style: YfType.heading.copyWith(color: c.ink)),
+                    Text(
+                      r.title ?? 'Playlist',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: YfType.heading.copyWith(color: c.ink),
+                    ),
                     Row(
                       children: [
                         Expanded(
                           child: Text(
-                            [?r.site, ?r.uploader, '${r.entries.length}${r.more ? ' or more' : ''} items'].join(', '),
+                            [
+                              ?r.site,
+                              ?r.uploader,
+                              '${r.entries.length}${r.more ? ' or more' : ''} items',
+                            ].join(', '),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: YfType.caption.copyWith(color: c.inkSoft),
@@ -424,42 +583,91 @@ class _LinkSheetState extends State<LinkSheet> {
                               : () {
                                   context.core.follows.add(
                                     r,
-                                    kind: _audioList ? ChoiceKind.audio : ChoiceKind.video,
-                                    key: _audioList ? 'a:best' : keyForHeight(_height),
+                                    kind: _audioList
+                                        ? ChoiceKind.audio
+                                        : ChoiceKind.video,
+                                    key: _audioList
+                                        ? 'a:best'
+                                        : keyForHeight(_height),
                                     recipe: _recipe,
                                   );
                                   setState(() {});
-                                  showYfToast(context, 'New items will download by themselves');
+                                  showYfToast(
+                                    context,
+                                    'New items will download by themselves',
+                                  );
                                 },
                         ),
                       ],
                     ),
-                    YfSegmented<bool>(values: const [false, true], labels: const ['Video', 'Audio'], value: _audioList, onChanged: (v) => setState(() => _audioList = v)),
+                    YfSegmented<bool>(
+                      values: const [false, true],
+                      labels: const ['Video', 'Audio'],
+                      value: _audioList,
+                      onChanged: (v) => setState(() => _audioList = v),
+                    ),
                     if (_audioList)
-                      SoundChooser(recipe: _recipe, onChanged: (x) => setState(() => _recipe = x))
+                      SoundChooser(
+                        recipe: _recipe,
+                        onChanged: (x) => setState(() => _recipe = x),
+                      )
                     else
-                      HeightChips(value: _height, onChanged: (h) => setState(() => _height = h)),
-                    YfSwitchRow(icon: Ph.checks, title: 'Leave out what you have', value: _skipKnown, onChanged: (v) => setState(() => _skipKnown = v)),
-                    if (r.entries.length > 6) YfField(hint: 'Find in the list', icon: Ph.magnifyingGlass, onChanged: (v) => setState(() => _find = v.trim().toLowerCase())),
+                      HeightChips(
+                        value: _height,
+                        onChanged: (h) => setState(() => _height = h),
+                      ),
+                    YfSwitchRow(
+                      icon: Ph.checks,
+                      title: 'Leave out what you have',
+                      value: _skipKnown,
+                      onChanged: (v) => setState(() => _skipKnown = v),
+                    ),
+                    if (r.entries.length > 6)
+                      YfField(
+                        hint: 'Find in the list',
+                        icon: Ph.magnifyingGlass,
+                        onChanged: (v) =>
+                            setState(() => _find = v.trim().toLowerCase()),
+                      ),
                     Row(
                       children: [
                         Expanded(
                           child: YfPress(
                             radius: YfRadii.chip,
-                            onTap: () => setState(() => all ? _ticked.removeAll(shown) : _ticked.addAll(shown)),
+                            onTap: () => setState(
+                              () => all
+                                  ? _ticked.removeAll(shown)
+                                  : _ticked.addAll(shown),
+                            ),
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 6),
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 11,
+                                horizontal: 6,
+                              ),
                               child: Row(
                                 spacing: YfSpace.m,
                                 children: [
-                                  Icon(all ? PhFill.checkCircle : Ph.circle, size: 22, color: all ? c.accentText : c.inkSoft),
-                                  Text(all ? 'Select none' : 'Select all', style: YfType.strong.copyWith(color: c.ink)),
+                                  Icon(
+                                    all ? PhFill.checkCircle : Ph.circle,
+                                    size: 22,
+                                    color: all ? c.accentText : c.inkSoft,
+                                  ),
+                                  Text(
+                                    all ? 'Select none' : 'Select all',
+                                    style: YfType.strong.copyWith(color: c.ink),
+                                  ),
                                 ],
                               ),
                             ),
                           ),
                         ),
-                        if (r.entries.length > 6) YfQuietButton(label: 'Range', icon: Ph.listNumbers, expand: false, onTap: () => _range(r.entries.length)),
+                        if (r.entries.length > 6)
+                          YfQuietButton(
+                            label: 'Range',
+                            icon: Ph.listNumbers,
+                            expand: false,
+                            onTap: () => _range(r.entries.length),
+                          ),
                       ],
                     ),
                   ],
@@ -471,7 +679,13 @@ class _LinkSheetState extends State<LinkSheet> {
                   if (n == shown.length) {
                     return Padding(
                       padding: const EdgeInsets.only(top: YfSpace.s),
-                      child: YfQuietButton(label: _busyMore ? 'Reading the rest' : 'Read the whole list', icon: Ph.arrowDown, onTap: _busyMore ? null : () => _look(limit: 10000)),
+                      child: YfQuietButton(
+                        label: _busyMore
+                            ? 'Reading the rest'
+                            : 'Read the whole list',
+                        icon: Ph.arrowDown,
+                        onTap: _busyMore ? null : () => _look(limit: 10000),
+                      ),
                     );
                   }
                   final i = shown[n];
@@ -480,22 +694,46 @@ class _LinkSheetState extends State<LinkSheet> {
                   return YfPress(
                     radius: YfRadii.chip,
                     selected: on,
-                    onTap: () => setState(() => on ? _ticked.remove(i) : _ticked.add(i)),
+                    onTap: () =>
+                        setState(() => on ? _ticked.remove(i) : _ticked.add(i)),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 7,
+                        horizontal: 6,
+                      ),
                       child: Row(
                         spacing: YfSpace.m,
                         children: [
-                          Icon(on ? PhFill.checkCircle : Ph.circle, size: 22, color: on ? c.accentText : c.inkSoft),
-                          Artwork(url: e.thumbnail, icon: Ph.filmStrip, size: 40, radius: YfRadii.pill),
+                          Icon(
+                            on ? PhFill.checkCircle : Ph.circle,
+                            size: 22,
+                            color: on ? c.accentText : c.inkSoft,
+                          ),
+                          Artwork(
+                            url: e.thumbnail,
+                            icon: Ph.filmStrip,
+                            size: 40,
+                            radius: YfRadii.pill,
+                          ),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(e.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: YfType.strong.copyWith(color: c.ink)),
                                 Text(
-                                  ['${i + 1}', if (e.duration != null) fmt.duration(e.duration)].join(', '),
-                                  style: YfType.caption.copyWith(color: c.inkSoft),
+                                  e.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: YfType.strong.copyWith(color: c.ink),
+                                ),
+                                Text(
+                                  [
+                                    '${i + 1}',
+                                    if (e.duration != null)
+                                      fmt.duration(e.duration),
+                                  ].join(', '),
+                                  style: YfType.caption.copyWith(
+                                    color: c.inkSoft,
+                                  ),
                                 ),
                               ],
                             ),
@@ -510,7 +748,13 @@ class _LinkSheetState extends State<LinkSheet> {
           ),
         ),
         const SizedBox(height: YfSpace.l),
-        YfPrimaryButton(label: _ticked.isEmpty ? 'Tick what you want' : 'Download ${count(_ticked.length, 'item')}', icon: PhBold.arrowDown, onTap: _ticked.isEmpty ? null : _addList),
+        YfPrimaryButton(
+          label: _ticked.isEmpty
+              ? 'Tick what you want'
+              : 'Download ${count(_ticked.length, 'item')}',
+          icon: PhBold.arrowDown,
+          onTap: _ticked.isEmpty ? null : _addList,
+        ),
       ],
     );
   }
@@ -524,9 +768,20 @@ class _LinkSheetState extends State<LinkSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: YfSpace.m,
         children: [
-          Text('Which numbers?', style: YfType.heading.copyWith(color: context.yf.ink)),
-          YfField(controller: text, hint: '1-20, 25, 30-', autofocus: true, onSubmitted: (v) => Navigator.of(context).pop(parseRange(v, n))),
-          YfPrimaryButton(label: 'Tick these', onTap: () => Navigator.of(context).pop(parseRange(text.text, n))),
+          Text(
+            'Which numbers?',
+            style: YfType.heading.copyWith(color: context.yf.ink),
+          ),
+          YfField(
+            controller: text,
+            hint: '1-20, 25, 30-',
+            autofocus: true,
+            onSubmitted: (v) => Navigator.of(context).pop(parseRange(v, n)),
+          ),
+          YfPrimaryButton(
+            label: 'Tick these',
+            onTap: () => Navigator.of(context).pop(parseRange(text.text, n)),
+          ),
         ],
       ),
     );
@@ -547,12 +802,23 @@ class _LinkSheetState extends State<LinkSheet> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     spacing: YfSpace.l,
     children: [
-      Text(hostLabel(r.url), style: YfType.caption.copyWith(color: context.yf.inkSoft)),
+      Text(
+        hostLabel(r.url),
+        style: YfType.caption.copyWith(color: context.yf.inkSoft),
+      ),
       _IssueCard(r: r, onSignIn: null),
       if (r.issue == Issue.signIn)
-        YfPrimaryButton(label: 'Sign in to ${hostLabel(r.url)}', icon: Ph.userCircle, onTap: _signIn)
+        YfPrimaryButton(
+          label: 'Sign in to ${hostLabel(r.url)}',
+          icon: Ph.userCircle,
+          onTap: _signIn,
+        )
       else
-        YfPrimaryButton(label: 'Try again', icon: PhBold.arrowClockwise, onTap: _look),
+        YfPrimaryButton(
+          label: 'Try again',
+          icon: PhBold.arrowClockwise,
+          onTap: _look,
+        ),
     ],
   );
 
@@ -560,6 +826,10 @@ class _LinkSheetState extends State<LinkSheet> {
     if (await signInFor(context, widget.url) && mounted) await _look();
   }
 }
+
+/// " 1080p" for a button; nothing when there was only one to take.
+String named(Choice? c) =>
+    c == null || c.label.isEmpty || c.label == 'Best' ? '' : ' ${c.label}';
 
 /// "1-20, 25, 30-" as positions counted from 0.
 Set<int> parseRange(String s, int n) {
@@ -584,7 +854,7 @@ class _Header extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.yf;
     final d = fmt.duration(r.duration);
-    final wide = r.hasMedia || r.thumbnail != null;
+    final wide = r.thumbnail?.isNotEmpty ?? false;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: YfSpace.m,
@@ -597,8 +867,19 @@ class _Header extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  Artwork(url: r.thumbnail, icon: Ph.filmStrip, radius: YfRadii.card),
-                  if (d.isNotEmpty || r.isLive) Positioned(right: 10, bottom: 10, child: r.isLive ? const YfLive('Live') : YfPill(d, onPicture: true)),
+                  Artwork(
+                    url: r.thumbnail,
+                    icon: Ph.filmStrip,
+                    radius: YfRadii.card,
+                  ),
+                  if (d.isNotEmpty || r.isLive)
+                    Positioned(
+                      right: 10,
+                      bottom: 10,
+                      child: r.isLive
+                          ? const YfLive('Live')
+                          : YfPill(d, onPicture: true),
+                    ),
                 ],
               ),
             ),
@@ -607,7 +888,12 @@ class _Header extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: 5,
           children: [
-            Text(r.title ?? hostLabel(r.url), maxLines: 3, overflow: TextOverflow.ellipsis, style: YfType.title.copyWith(color: c.ink)),
+            Text(
+              r.title ?? hostLabel(r.url),
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: YfType.title.copyWith(color: c.ink),
+            ),
             Text(
               {r.site ?? hostLabel(r.url), ?r.uploader}.join(', '),
               maxLines: 1,
@@ -637,7 +923,12 @@ class _Note extends StatelessWidget {
         spacing: YfSpace.m,
         children: [
           Icon(icon, size: 20, color: c.accentText),
-          Expanded(child: Text(text, style: YfType.caption.copyWith(color: c.accentText))),
+          Expanded(
+            child: Text(
+              text,
+              style: YfType.caption.copyWith(color: c.accentText),
+            ),
+          ),
         ],
       ),
     );
@@ -676,8 +967,14 @@ class _IssueCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: 3,
                   children: [
-                    Text(issueTitle(i), style: YfType.title.copyWith(color: c.ink)),
-                    Text(problemHelp(i), style: YfType.body.copyWith(color: c.inkSoft)),
+                    Text(
+                      issueTitle(i),
+                      style: YfType.title.copyWith(color: c.ink),
+                    ),
+                    Text(
+                      problemHelp(i),
+                      style: YfType.body.copyWith(color: c.inkSoft),
+                    ),
                   ],
                 ),
               ),
@@ -689,11 +986,22 @@ class _IssueCard extends StatelessWidget {
               icon: Ph.copy,
               onPage: true,
               onTap: () {
-                Clipboard.setData(ClipboardData(text: 'yfdm ${context.core.version}\n${r.url}\n${i.name}\n${r.detail}'));
+                Clipboard.setData(
+                  ClipboardData(
+                    text:
+                        'yfdm ${context.core.version}\n${r.url}\n${i.name}\n${r.detail}',
+                  ),
+                );
                 showYfToast(context, 'Details copied');
               },
             ),
-          if (i == Issue.signIn && onSignIn != null) YfQuietButton(label: 'Sign in to ${hostLabel(r.url)}', icon: Ph.userCircle, onPage: true, onTap: onSignIn),
+          if (i == Issue.signIn && onSignIn != null)
+            YfQuietButton(
+              label: 'Sign in to ${hostLabel(r.url)}',
+              icon: Ph.userCircle,
+              onPage: true,
+              onTap: onSignIn,
+            ),
         ],
       ),
     );
@@ -701,7 +1009,11 @@ class _IssueCard extends StatelessWidget {
 }
 
 class _ImageGrid extends StatelessWidget {
-  const _ImageGrid({required this.images, required this.ticked, required this.onTap});
+  const _ImageGrid({
+    required this.images,
+    required this.ticked,
+    required this.onTap,
+  });
   final List<Choice> images;
   final Set<int> ticked;
   final ValueChanged<int> onTap;
@@ -713,7 +1025,11 @@ class _ImageGrid extends StatelessWidget {
       shrinkWrap: true,
       primary: false,
       padding: EdgeInsets.zero,
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 130, mainAxisSpacing: 8, crossAxisSpacing: 8),
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 130,
+        mainAxisSpacing: 8,
+        crossAxisSpacing: 8,
+      ),
       itemCount: images.length,
       itemBuilder: (context, i) {
         final on = ticked.contains(i);
@@ -725,15 +1041,34 @@ class _ImageGrid extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              Artwork(url: images[i].url, icon: Ph.image, radius: YfRadii.badge),
+              Artwork(
+                url: images[i].url,
+                icon: Ph.image,
+                radius: YfRadii.badge,
+              ),
               if (on)
                 DecoratedBox(
-                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(YfRadii.badge), border: Border.all(color: c.accent, width: 3)),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(YfRadii.badge),
+                    border: Border.all(color: c.accent, width: 3),
+                  ),
                 ),
               Positioned(
                 right: 6,
                 top: 6,
-                child: on ? DecoratedBox(decoration: BoxDecoration(color: c.surface, shape: BoxShape.circle), child: Icon(PhFill.checkCircle, size: 24, color: c.accent)) : const SizedBox(),
+                child: on
+                    ? DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: c.surface,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          PhFill.checkCircle,
+                          size: 24,
+                          color: c.accent,
+                        ),
+                      )
+                    : const SizedBox(),
               ),
             ],
           ),
@@ -744,7 +1079,11 @@ class _ImageGrid extends StatelessWidget {
 }
 
 class _FileList extends StatelessWidget {
-  const _FileList({required this.files, required this.ticked, required this.onTap});
+  const _FileList({
+    required this.files,
+    required this.ticked,
+    required this.onTap,
+  });
   final List<Choice> files;
   final Set<int> ticked;
   final ValueChanged<int> onTap;
@@ -760,8 +1099,17 @@ class _FileList extends StatelessWidget {
           YfRow(
             icon: iconFor(files[i].kind, ext: files[i].detail),
             title: files[i].label,
-            detail: [files[i].detail, fmt.bytes(files[i].size)].where((s) => s.isNotEmpty).join(', '),
-            trailing: one ? const SizedBox() : Icon(ticked.contains(i) ? PhFill.checkCircle : Ph.circle, size: 22, color: ticked.contains(i) ? c.accentText : c.inkSoft),
+            detail: [
+              files[i].detail,
+              fmt.bytes(files[i].size),
+            ].where((s) => s.isNotEmpty).join(', '),
+            trailing: one
+                ? const SizedBox()
+                : Icon(
+                    ticked.contains(i) ? PhFill.checkCircle : Ph.circle,
+                    size: 22,
+                    color: ticked.contains(i) ? c.accentText : c.inkSoft,
+                  ),
             onTap: one ? null : () => onTap(i),
           ),
       ],
@@ -778,8 +1126,12 @@ class _Looking extends StatefulWidget {
   State<_Looking> createState() => _LookingState();
 }
 
-class _LookingState extends State<_Looking> with SingleTickerProviderStateMixin {
-  late final _wave = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800));
+class _LookingState extends State<_Looking>
+    with SingleTickerProviderStateMixin {
+  late final _wave = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1800),
+  );
 
   @override
   void didChangeDependencies() {
@@ -807,15 +1159,23 @@ class _LookingState extends State<_Looking> with SingleTickerProviderStateMixin 
             height: 120,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(YfRadii.card),
-              child: CustomPaint(painter: _SwellPainter(_wave, c.accent, c.raised)),
+              child: CustomPaint(
+                painter: _SwellPainter(_wave, c.accent, c.raised),
+              ),
             ),
           ),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 5,
             children: [
-              Text('Looking at the link', style: YfType.title.copyWith(color: c.ink)),
-              Text(widget.host, style: YfType.caption.copyWith(color: c.inkSoft)),
+              Text(
+                'Looking at the link',
+                style: YfType.title.copyWith(color: c.ink),
+              ),
+              Text(
+                widget.host,
+                style: YfType.caption.copyWith(color: c.inkSoft),
+              ),
             ],
           ),
         ],
@@ -836,11 +1196,17 @@ class _SwellPainter extends CustomPainter {
     for (var k = 0; k < 3; k++) {
       final path = Path()..moveTo(0, size.height);
       for (var x = 0.0; x <= size.width; x += 6) {
-        final phase = (x / size.width * (1.4 + k * 0.4) + t.value + k * 0.3) * 2 * math.pi;
+        final phase =
+            (x / size.width * (1.4 + k * 0.4) + t.value + k * 0.3) *
+            2 *
+            math.pi;
         path.lineTo(x, size.height * (0.52 + k * 0.13) + math.sin(phase) * 9);
       }
       path.lineTo(size.width, size.height);
-      canvas.drawPath(path, Paint()..color = accent.withValues(alpha: 0.16 + k * 0.12));
+      canvas.drawPath(
+        path,
+        Paint()..color = accent.withValues(alpha: 0.16 + k * 0.12),
+      );
     }
   }
 

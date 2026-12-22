@@ -20,10 +20,18 @@ enum LibrarySort { newest, oldest, name, size }
 
 /// The finished downloads that match, in order. Kept apart from the screen
 /// so it can be tested.
-List<DownloadItem> librarySelection(List<DownloadItem> items, {LibraryFilter filter = LibraryFilter.all, LibrarySort sort = LibrarySort.newest, String find = ''}) {
+List<DownloadItem> librarySelection(
+  List<DownloadItem> items, {
+  LibraryFilter filter = LibraryFilter.all,
+  LibrarySort sort = LibrarySort.newest,
+  String find = '',
+}) {
   final words = find.toLowerCase().split(' ').where((w) => w.isNotEmpty);
   final out = items.where((i) {
-    if (filter == LibraryFilter.failed ? i.state != ItemState.failed : i.state != ItemState.done) return false;
+    if (filter == LibraryFilter.failed
+        ? i.state != ItemState.failed
+        : i.state != ItemState.done)
+      return false;
     final k = kindOf(i);
     final fits = switch (filter) {
       LibraryFilter.all || LibraryFilter.failed => true,
@@ -33,7 +41,9 @@ List<DownloadItem> librarySelection(List<DownloadItem> items, {LibraryFilter fil
       LibraryFilter.files => k == ChoiceKind.file || k == ChoiceKind.page,
     };
     if (!fits) return false;
-    final about = '${i.title} ${i.about.uploader ?? ''} ${i.about.artist ?? ''} ${i.about.playlist ?? ''} ${i.site ?? ''}'.toLowerCase();
+    final about =
+        '${i.title} ${i.about.uploader ?? ''} ${i.about.artist ?? ''} ${i.about.playlist ?? ''} ${i.site ?? ''}'
+            .toLowerCase();
     return words.every(about.contains);
   }).toList();
   DateTime at(DownloadItem i) => i.finished ?? i.created;
@@ -41,7 +51,9 @@ List<DownloadItem> librarySelection(List<DownloadItem> items, {LibraryFilter fil
     (a, b) => switch (sort) {
       LibrarySort.newest => at(b).compareTo(at(a)),
       LibrarySort.oldest => at(a).compareTo(at(b)),
-      LibrarySort.name => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+      LibrarySort.name => a.title.toLowerCase().compareTo(
+        b.title.toLowerCase(),
+      ),
       LibrarySort.size => b.done.compareTo(a.done),
     },
   );
@@ -74,10 +86,22 @@ class _LibraryPageState extends State<LibraryPage> {
       listenable: d,
       builder: (context, _) {
         final c = context.yf;
-        final shown = librarySelection(d.items, filter: _filter, sort: _sort, find: _find);
-        final any = d.items.any((i) => i.state == ItemState.done || i.state == ItemState.failed);
+        final shown = librarySelection(
+          d.items,
+          filter: _filter,
+          sort: _sort,
+          find: _find,
+        );
+        final any = d.items.any(
+          (i) => i.state == ItemState.done || i.state == ItemState.failed,
+        );
         final picked = _picked;
-        final chosen = picked == null ? const <DownloadItem>[] : [for (final i in d.items) if (picked.contains(i.id)) i];
+        final chosen = picked == null
+            ? const <DownloadItem>[]
+            : [
+                for (final i in d.items)
+                  if (picked.contains(i.id)) i,
+              ];
         final failed = d.items.any((i) => i.state == ItemState.failed);
         return PopScope(
           canPop: picked == null,
@@ -86,8 +110,11 @@ class _LibraryPageState extends State<LibraryPage> {
           },
           child: CallbackShortcuts(
             bindings: {
-              const SingleActivator(LogicalKeyboardKey.escape): () => setState(() => _picked = null),
-              if (picked != null) const SingleActivator(LogicalKeyboardKey.delete): () => _delete(chosen),
+              const SingleActivator(LogicalKeyboardKey.escape): () =>
+                  setState(() => _picked = null),
+              if (picked != null)
+                const SingleActivator(LogicalKeyboardKey.delete): () =>
+                    _delete(chosen),
             },
             child: YfPage(
               title: picked == null ? 'Library' : '${picked.length} selected',
@@ -99,14 +126,35 @@ class _LibraryPageState extends State<LibraryPage> {
                     icon: Ph.checks,
                     label: 'Select all',
                     color: c.surface,
-                    onTap: () => setState(() => _picked = picked.length == shown.length ? {} : shown.map((i) => i.id).toSet()),
+                    onTap: () => setState(
+                      () => _picked = picked.length == shown.length
+                          ? {}
+                          : shown.map((i) => i.id).toSet(),
+                    ),
                   )
                 else ...[
-                  if (any) YfIconButton(icon: Ph.checkSquare, label: 'Select', color: c.surface, onTap: () => setState(() => _picked = {})),
-                  YfIconButton(icon: Ph.clockCounterClockwise, label: 'History', color: c.surface, onTap: () => pushPage(context, const HistoryPage())),
+                  if (any)
+                    YfIconButton(
+                      icon: Ph.checkSquare,
+                      label: 'Select',
+                      color: c.surface,
+                      onTap: () => setState(() => _picked = {}),
+                    ),
+                  YfIconButton(
+                    icon: Ph.clockCounterClockwise,
+                    label: 'History',
+                    color: c.surface,
+                    onTap: () => pushPage(context, const HistoryPage()),
+                  ),
                 ],
               ],
-              bottom: chosen.isEmpty ? null : _Actions(items: chosen, onDelete: () => _delete(chosen), onDone: () => setState(() => _picked = null)),
+              bottom: chosen.isEmpty
+                  ? null
+                  : _Actions(
+                      items: chosen,
+                      onDelete: () => _delete(chosen),
+                      onDone: () => setState(() => _picked = null),
+                    ),
               itemCount: shown.length,
               itemBuilder: (context, n) {
                 final i = shown[n];
@@ -115,7 +163,11 @@ class _LibraryPageState extends State<LibraryPage> {
                   item: i,
                   hold: null,
                   selected: picked?.contains(i.id),
-                  onTap: picked != null ? () => _toggle(i.id) : () => i.state == ItemState.done ? openItem(context, i) : showItemSheet(context, i),
+                  onTap: picked != null
+                      ? () => _toggle(i.id)
+                      : () => i.state == ItemState.done
+                            ? openItem(context, i)
+                            : showItemSheet(context, i),
                   onMenu: () => _toggle(i.id),
                   onAction: () => primaryAction(context, i),
                 );
@@ -124,19 +176,49 @@ class _LibraryPageState extends State<LibraryPage> {
                 if (!any)
                   const Padding(
                     padding: EdgeInsets.only(top: 60),
-                    child: YfEmpty(icon: Ph.books, title: 'Nothing here yet', detail: 'Finished downloads collect here, ready to open, share or sort.'),
+                    child: YfEmpty(
+                      icon: Ph.books,
+                      title: 'Nothing here yet',
+                      detail: 'Finished downloads collect here, ready to open, share or sort.',
+                    ),
                   )
                 else ...[
-                  YfField(hint: 'Find a download', icon: Ph.magnifyingGlass, onPage: true, onChanged: (v) => setState(() => _find = v)),
+                  YfField(
+                    hint: 'Find a download',
+                    icon: Ph.magnifyingGlass,
+                    onPage: true,
+                    onChanged: (v) => setState(() => _find = v),
+                  ),
                   YfChips<LibraryFilter>(
                     scroll: true,
                     choices: [
                       const YfChoice(LibraryFilter.all, 'All'),
-                      const YfChoice(LibraryFilter.video, 'Video', icon: Ph.filmStrip),
-                      const YfChoice(LibraryFilter.audio, 'Audio', icon: Ph.waveform),
-                      const YfChoice(LibraryFilter.images, 'Pictures', icon: Ph.image),
-                      const YfChoice(LibraryFilter.files, 'Files', icon: Ph.file),
-                      if (failed) const YfChoice(LibraryFilter.failed, 'Failed', icon: Ph.warning),
+                      const YfChoice(
+                        LibraryFilter.video,
+                        'Video',
+                        icon: Ph.filmStrip,
+                      ),
+                      const YfChoice(
+                        LibraryFilter.audio,
+                        'Audio',
+                        icon: Ph.waveform,
+                      ),
+                      const YfChoice(
+                        LibraryFilter.images,
+                        'Pictures',
+                        icon: Ph.image,
+                      ),
+                      const YfChoice(
+                        LibraryFilter.files,
+                        'Files',
+                        icon: Ph.file,
+                      ),
+                      if (failed)
+                        const YfChoice(
+                          LibraryFilter.failed,
+                          'Failed',
+                          icon: Ph.warning,
+                        ),
                     ],
                     value: _filter,
                     onChanged: (f) => setState(() => _filter = f),
@@ -145,20 +227,44 @@ class _LibraryPageState extends State<LibraryPage> {
                     children: [
                       Expanded(
                         child: Text(
-                          [count(shown.length, 'item'), fmt.bytes(shown.fold<int>(0, (s, i) => s + (i.state == ItemState.done ? i.done : 0)))].where((s) => s.isNotEmpty).join(', '),
+                          [
+                            count(shown.length, 'item'),
+                            fmt.bytes(
+                              shown.fold<int>(
+                                0,
+                                (s, i) =>
+                                    s +
+                                    (i.state == ItemState.done ? i.done : 0),
+                              ),
+                            ),
+                          ].where((s) => s.isNotEmpty).join(', '),
                           style: YfType.caption.copyWith(color: c.inkSoft),
                         ),
                       ),
                       YfQuietButton(
-                        label: switch (_sort) { LibrarySort.newest => 'Newest first', LibrarySort.oldest => 'Oldest first', LibrarySort.name => 'By name', LibrarySort.size => 'Biggest first' },
+                        label: switch (_sort) {
+                          LibrarySort.newest => 'Newest first',
+                          LibrarySort.oldest => 'Oldest first',
+                          LibrarySort.name => 'By name',
+                          LibrarySort.size => 'Biggest first',
+                        },
                         icon: Ph.sortAscending,
                         expand: false,
                         onPage: true,
-                        onTap: () => setState(() => _sort = LibrarySort.values[(_sort.index + 1) % LibrarySort.values.length]),
+                        onTap: () => setState(
+                          () => _sort =
+                              LibrarySort.values[(_sort.index + 1) %
+                                  LibrarySort.values.length],
+                        ),
                       ),
                     ],
                   ),
-                  if (shown.isEmpty) const YfEmpty(icon: Ph.magnifyingGlass, title: 'Nothing matches', detail: 'Try another word or filter.'),
+                  if (shown.isEmpty)
+                    const YfEmpty(
+                      icon: Ph.magnifyingGlass,
+                      title: 'Nothing matches',
+                      detail: 'Try another word or filter.',
+                    ),
                 ],
               ],
             ),
@@ -176,7 +282,11 @@ class _LibraryPageState extends State<LibraryPage> {
 }
 
 class _Actions extends StatelessWidget {
-  const _Actions({required this.items, required this.onDelete, required this.onDone});
+  const _Actions({
+    required this.items,
+    required this.onDelete,
+    required this.onDone,
+  });
   final List<DownloadItem> items;
   final VoidCallback onDelete;
   final VoidCallback onDone;
@@ -195,7 +305,11 @@ class _Actions extends StatelessWidget {
             spacing: 4,
             children: [
               Icon(icon, size: 21, color: context.yf.ink),
-              Text(label, maxLines: 1, style: YfType.small.copyWith(color: context.yf.ink)),
+              Text(
+                label,
+                maxLines: 1,
+                style: YfType.small.copyWith(color: context.yf.ink),
+              ),
             ],
           ),
         ),
@@ -247,10 +361,24 @@ class _HistoryPageState extends State<HistoryPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: YfSpace.m,
         children: [
-          Text('Clear the history?', style: YfType.heading.copyWith(color: context.yf.ink)),
-          Text('Your files stay. yfdm forgets what it already downloaded, so it can no longer skip those.', style: YfType.body.copyWith(color: context.yf.inkSoft)),
-          YfQuietButton(label: 'Clear', icon: Ph.trash, danger: true, onTap: () => Navigator.of(context).pop(true)),
-          YfQuietButton(label: 'Keep', onTap: () => Navigator.of(context).pop(false)),
+          Text(
+            'Clear the history?',
+            style: YfType.heading.copyWith(color: context.yf.ink),
+          ),
+          Text(
+            'Your files stay. yfdm forgets what it already downloaded, so it can no longer skip those.',
+            style: YfType.body.copyWith(color: context.yf.inkSoft),
+          ),
+          YfQuietButton(
+            label: 'Clear',
+            icon: Ph.trash,
+            danger: true,
+            onTap: () => Navigator.of(context).pop(true),
+          ),
+          YfQuietButton(
+            label: 'Keep',
+            onTap: () => Navigator.of(context).pop(false),
+          ),
         ],
       ),
     );
@@ -265,15 +393,33 @@ class _HistoryPageState extends State<HistoryPage> {
       builder: (context, _) {
         final c = context.yf;
         final all = core.history.entries;
-        final shown = _find.isEmpty ? all : all.where((e) => '${e.title} ${e.site}'.toLowerCase().contains(_find)).toList();
+        final shown = _find.isEmpty
+            ? all
+            : all
+                  .where(
+                    (e) => '${e.title} ${e.site}'.toLowerCase().contains(_find),
+                  )
+                  .toList();
         final now = DateTime.now();
-        final month = all.where((e) => e.at.year == now.year && e.at.month == now.month).fold<int>(0, (s, e) => s + e.size);
-        final free = core.engine.freeSpace(core.settings.dir ?? core.downloads.usualDir);
+        final month = all
+            .where((e) => e.at.year == now.year && e.at.month == now.month)
+            .fold<int>(0, (s, e) => s + e.size);
+        final free = core.engine.freeSpace(
+          core.settings.dir ?? core.downloads.usualDir,
+        );
         String or0(int n) => n == 0 ? '0 B' : fmt.bytes(n);
         return YfPage(
           title: 'History',
           maxWidth: context.yfWide ? 760 : YfSize.pageMax,
-          actions: [if (all.isNotEmpty) YfIconButton(icon: Ph.trash, label: 'Clear history', color: c.surface, onTap: _clear)],
+          actions: [
+            if (all.isNotEmpty)
+              YfIconButton(
+                icon: Ph.trash,
+                label: 'Clear history',
+                color: c.surface,
+                onTap: _clear,
+              ),
+          ],
           itemCount: shown.length,
           itemGap: 0,
           itemBuilder: (context, n) {
@@ -286,15 +432,29 @@ class _HistoryPageState extends State<HistoryPage> {
                 child: Row(
                   spacing: YfSpace.m,
                   children: [
-                    Artwork(url: e.thumbnail, icon: iconFor(e.kind), size: 42, radius: YfRadii.pill),
+                    Artwork(
+                      url: e.thumbnail,
+                      icon: iconFor(e.kind),
+                      size: 42,
+                      radius: YfRadii.pill,
+                    ),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         spacing: 2,
                         children: [
-                          Text(e.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: YfType.strong.copyWith(color: c.ink)),
                           Text(
-                            [ago(e.at, now), ?e.site, fmt.bytes(e.size)].where((s) => s.isNotEmpty).join(', '),
+                            e.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: YfType.strong.copyWith(color: c.ink),
+                          ),
+                          Text(
+                            [
+                              ago(e.at, now),
+                              ?e.site,
+                              fmt.bytes(e.size),
+                            ].where((s) => s.isNotEmpty).join(', '),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: YfType.caption.copyWith(color: c.inkSoft),
@@ -311,15 +471,29 @@ class _HistoryPageState extends State<HistoryPage> {
             Row(
               spacing: YfSpace.cards,
               children: [
-                for (final (label, value) in [('Library', or0(core.downloads.libraryBytes)), ('This month', or0(month)), if (free != null) ('Free', or0(free))])
+                for (final (label, value) in [
+                  ('Library', or0(core.downloads.libraryBytes)),
+                  ('This month', or0(month)),
+                  if (free != null) ('Free', or0(free)),
+                ])
                   Expanded(
                     child: YfCard(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         spacing: 3,
                         children: [
-                          FittedBox(child: Text(value, style: YfType.number.copyWith(color: c.ink))),
-                          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: YfType.caption.copyWith(color: c.inkSoft)),
+                          FittedBox(
+                            child: Text(
+                              value,
+                              style: YfType.number.copyWith(color: c.ink),
+                            ),
+                          ),
+                          Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: YfType.caption.copyWith(color: c.inkSoft),
+                          ),
                         ],
                       ),
                     ),
@@ -327,9 +501,19 @@ class _HistoryPageState extends State<HistoryPage> {
               ],
             ),
             if (all.isEmpty)
-              const YfEmpty(icon: Ph.clockCounterClockwise, title: 'No downloads yet', detail: 'yfdm remembers what you downloaded, so it can skip it next time.')
+              const YfEmpty(
+                icon: Ph.clockCounterClockwise,
+                title: 'No downloads yet',
+                detail: 'yfdm remembers what you downloaded, so it can skip it next time.',
+              )
             else
-              YfField(hint: 'Find in the history', icon: Ph.magnifyingGlass, onPage: true, onChanged: (v) => setState(() => _find = v.trim().toLowerCase())),
+              YfField(
+                hint: 'Find in the history',
+                icon: Ph.magnifyingGlass,
+                onPage: true,
+                onChanged: (v) =>
+                    setState(() => _find = v.trim().toLowerCase()),
+              ),
           ],
         );
       },

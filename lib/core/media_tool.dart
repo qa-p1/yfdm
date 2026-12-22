@@ -6,8 +6,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:ffmpeg_kit_flutter_new_audio/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new_audio/ffmpeg_kit_config.dart';
 import 'package:ffmpeg_kit_flutter_new_audio/ffprobe_kit.dart';
 import 'package:ffmpeg_kit_flutter_new_audio/return_code.dart';
+import 'package:ffmpeg_kit_flutter_new_audio/signal.dart';
 
 class ToolError implements Exception {
   ToolError(this.message, {this.cancelled = false});
@@ -85,6 +87,19 @@ abstract class MediaTool {
 }
 
 class BuiltInTool implements MediaTool {
+  static Future<void>? _signals;
+
+  /// ffmpeg takes over the signals that ask a program to quit, and the app
+  /// around it would never hear them.
+  static Future<void> _leaveSignals() => _signals ??= () async {
+    if (!Platform.isLinux && !Platform.isMacOS) return;
+    try {
+      for (final s in [Signal.sigTerm, Signal.sigInt, Signal.sigQuit]) {
+        await FFmpegKitConfig.ignoreSignal(s);
+      }
+    } catch (_) {}
+  }();
+
   @override
   Future<Contents> look(String path) async {
     final s = await FFprobeKit.getMediaInformation(path);
@@ -105,6 +120,7 @@ class BuiltInTool implements MediaTool {
     Stopper? stopper,
   }) async {
     if (stopper?.stopped ?? false) throw ToolError('Stopped', cancelled: true);
+    await _leaveSignals();
     final done = Completer<void>();
     final session = await FFmpegKit.executeWithArgumentsAsync(
       args,

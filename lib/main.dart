@@ -17,15 +17,18 @@ import 'core/extractor.dart';
 import 'core/follows.dart';
 import 'core/history.dart';
 import 'core/intake.dart';
+import 'core/media_tool.dart';
 import 'core/paths.dart';
 import 'core/self_test.dart';
 import 'core/settings.dart';
 import 'core/updates.dart';
 import 'platform/background.dart';
 import 'platform/desktop.dart';
+import 'platform/linux_links.dart';
 import 'platform/network.dart';
 import 'platform/notices.dart';
 import 'platform/single.dart';
+import 'platform/stills.dart';
 import 'src/rust/api/engine.dart' as rust;
 import 'src/rust/frb_generated.dart';
 import 'ui/files.dart';
@@ -49,14 +52,18 @@ Future<void> main(List<String> args) async {
 
   final settings = Settings(File(p.join(support.path, 'prefs.json')));
   await settings.load();
-  final signIns = SignIns.instance = SignIns(File(p.join(support.path, 'sign-ins.txt')))..browser = settings.browser;
+  final signIns = SignIns.instance = SignIns(
+    File(p.join(support.path, 'sign-ins.txt')),
+  )..browser = settings.browser;
   Extractor.instance
     ..cookieFile = signIns.cookieFile
     ..browser = settings.browser
     ..proxy = settings.proxy.isEmpty ? null : settings.proxy;
   // It warms up on the side; links that arrive first wait for it.
   unawaited(
-    Extractor.instance.start(support.path, version: version).catchError((Object e) {
+    Extractor.instance.start(support.path, version: version).catchError((
+      Object e,
+    ) {
       debugPrint('extractor failed to start: $e');
     }),
   );
@@ -69,7 +76,9 @@ Future<void> main(List<String> args) async {
 
   final history = History(File(p.join(support.path, 'history.json')));
   await history.load();
-  final documents = Platform.isIOS ? (await getApplicationDocumentsDirectory()).path : null;
+  final documents = Platform.isIOS
+      ? (await getApplicationDocumentsDirectory()).path
+      : null;
   final engine = RustEngine();
   final downloads = Downloads(
     settings: settings,
@@ -80,9 +89,20 @@ Future<void> main(List<String> args) async {
     workDir: p.join(support.path, 'work'),
     sameHome: documents == null ? null : (path) => inDocuments(path, documents),
   );
-  final follows = Follows(File(p.join(support.path, 'follows.json')), downloads);
+  final follows = Follows(
+    File(p.join(support.path, 'follows.json')),
+    downloads,
+  );
   await follows.load();
-  final core = YfdmCore(settings: settings, history: history, downloads: downloads, follows: follows, signIns: signIns, version: version, supportDir: support.path);
+  final core = YfdmCore(
+    settings: settings,
+    history: history,
+    downloads: downloads,
+    follows: follows,
+    signIns: signIns,
+    version: version,
+    supportDir: support.path,
+  );
 
   Desktop? desktop;
   final notices = Notices(
@@ -91,16 +111,20 @@ Future<void> main(List<String> args) async {
       desktop?.show();
       final i = id == null ? null : downloads.byId(id);
       final context = navigatorKey.currentContext;
-      if (i != null && i.state == ItemState.done && context != null) unawaited(openItem(context, i));
+      if (i != null && i.state == ItemState.done && context != null)
+        unawaited(openItem(context, i));
     },
   );
   await notices.start();
+  final stills = Stills(p.join(support.path, 'stills'), BuiltInTool());
   final tell = downloads.onDone;
   downloads.onDone = (i) {
     Background.scan(i.files);
+    unawaited(stills.add(i, downloads));
     tell?.call(i);
   };
   await downloads.load();
+  stills.tidy(downloads);
   Background(downloads).start();
   unawaited(watchNetwork(downloads));
 
@@ -109,12 +133,27 @@ Future<void> main(List<String> args) async {
 
   runApp(YfdmApp(core: core));
 
-  Future<void> saveAll() => Future.wait([settings.flush(), downloads.flush(), history.flush(), follows.flush()]);
+  Future<void> saveAll() => Future.wait([
+    settings.flush(),
+    downloads.flush(),
+    history.flush(),
+    follows.flush(),
+  ]);
   AppLifecycleListener(onPause: saveAll, onDetach: saveAll);
+  if (Platform.isLinux) unawaited(registerOnLinux());
   if (Desktop.supported) {
-    desktop = Desktop(settings, downloads, beforeExit: saveAll);
-    WidgetsBinding.instance.addPostFrameCallback((_) => desktop!.start(hidden: args.contains(Desktop.hiddenFlag)));
-    single!.onArgs = (more) {
+    desktop = Desktop(
+      settings,
+      downloads,
+      beforeExit: () async {
+        await saveAll();
+        await single?.release();
+      },
+    );
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => desktop!.start(hidden: args.contains(Desktop.hiddenFlag)),
+    );
+    single?.onArgs = (more) {
       desktop!.show();
       more.forEach(Intake.instance.push);
     };
@@ -139,20 +178,28 @@ Future<void> main(List<String> args) async {
 
 void _say(String text, {String? action, VoidCallback? onAction}) {
   final context = navigatorKey.currentState?.overlay?.context;
-  if (context != null) showYfToast(context, text, action: action, onAction: onAction);
+  if (context != null)
+    showYfToast(context, text, action: action, onAction: onAction);
 }
 
 Future<void> _lookForUpdates(YfdmCore core) async {
   final s = core.settings;
   final now = DateTime.now();
-  if (!s.checkUpdates || now.difference(s.lastUpdateCheck) < const Duration(days: 1)) return;
+  if (!s.checkUpdates ||
+      now.difference(s.lastUpdateCheck) < const Duration(days: 1))
+    return;
   s.lastUpdateCheck = now;
   try {
     // Sites change all the time, so this one updates by itself.
     await updateExtractor(core.engine, core.version, Directory.systemTemp.path);
     final u = await findAppUpdate(core.engine, core.version);
     if (u != null) {
-      _say('yfdm ${u.version} is out', action: 'Get it', onAction: () => launchUrl(Uri.parse(u.page), mode: LaunchMode.externalApplication));
+      _say(
+        'yfdm ${u.version} is out',
+        action: 'Get it',
+        onAction: () =>
+            launchUrl(Uri.parse(u.page), mode: LaunchMode.externalApplication),
+      );
     }
   } catch (e) {
     debugPrint('update check failed: $e');

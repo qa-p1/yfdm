@@ -20,7 +20,8 @@ class Desktop {
   /// Saves what is still unsaved.
   final Future<void> Function() beforeExit;
 
-  static bool get supported => Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+  static bool get supported =>
+      Platform.isWindows || Platform.isLinux || Platform.isMacOS;
 
   /// Started by the system at login: stay in the tray.
   static const hiddenFlag = '--hidden';
@@ -44,6 +45,12 @@ class Desktop {
     });
     _syncTray();
     settings.addListener(_syncTray);
+    // Logging out sends these. The embedded Python swallows them otherwise.
+    if (!Platform.isWindows) {
+      for (final s in [ProcessSignal.sigterm, ProcessSignal.sigint]) {
+        s.watch().listen((_) => quit());
+      }
+    }
     downloads.addListener(_syncTip);
     // A window that hides with no tray icon could never be opened again.
     if (hidden && _tray != null) _window?.hide();
@@ -86,7 +93,11 @@ class Desktop {
       final t = TrayIcon.create();
       if (t == null) return;
       t
-        ..icon = ImageAsset.fromAsset(Platform.isMacOS ? 'assets/icon/tray.png' : 'assets/icon/icon_rounded.png')
+        ..icon = ImageAsset.fromAsset(
+          Platform.isMacOS
+              ? 'assets/icon/tray.png'
+              : 'assets/icon/icon_rounded.png',
+        )
         ..isIconTemplate = Platform.isMacOS
         ..setTooltip('yfdm');
       final menu = Menu.create()!;
@@ -100,7 +111,11 @@ class Desktop {
       }
 
       item('Open yfdm', show);
-      _pause = item('Pause all', () => settings.queuePaused ? downloads.resumeAll() : downloads.pauseAll());
+      _pause = item(
+        'Pause all',
+        () =>
+            settings.queuePaused ? downloads.resumeAll() : downloads.pauseAll(),
+      );
       menu.addSeparator();
       item('Quit', () => unawaited(quit()));
       t
@@ -121,18 +136,28 @@ class Desktop {
     final t = _tray;
     if (t == null) return;
     final n = downloads.activeCount;
-    final s = n == 0 ? 'yfdm' : ['yfdm', '$n downloading', fmt.speed(downloads.totalSpeed)].where((x) => x.isNotEmpty).join(', ');
+    final s = n == 0
+        ? 'yfdm'
+        : [
+            'yfdm',
+            '$n downloading',
+            fmt.speed(downloads.totalSpeed),
+          ].where((x) => x.isNotEmpty).join(', ');
     if (s != _tip) t.setTooltip(_tip = s);
   }
 
   /// Returns false when the system said no.
   static bool openAtLogin(bool on) {
     if (!LaunchAtLogin.isSupported()) return !on;
-    final l = LaunchAtLogin.createWithIdAndDisplayName('io.github.qap1.yfdm', 'yfdm');
+    final l = LaunchAtLogin.createWithIdAndDisplayName(
+      'io.github.qap1.yfdm',
+      'yfdm',
+    );
     if (l == null) return !on;
     try {
       // An AppImage runs from a folder that is gone after it quits.
-      final program = Platform.environment['APPIMAGE'] ?? Platform.resolvedExecutable;
+      final program =
+          Platform.environment['APPIMAGE'] ?? Platform.resolvedExecutable;
       if (!Platform.isMacOS) l.setProgram(p.normalize(program), [hiddenFlag]);
       return on ? l.enable() : l.disable();
     } finally {

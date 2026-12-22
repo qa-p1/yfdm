@@ -293,6 +293,7 @@ void showYfToast(BuildContext context, String text, {String? action, VoidCallbac
     ..clearSnackBars()
     ..showSnackBar(
       SnackBar(
+        width: context.yfWide ? 420 : null,
         content: Text(text),
         duration: Duration(seconds: action == null ? 2 : 5),
         action: action == null ? null : SnackBarAction(label: action, onPressed: onAction ?? () {}),

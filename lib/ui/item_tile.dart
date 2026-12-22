@@ -44,7 +44,9 @@ class _ItemTileState extends State<ItemTile> {
   @override
   void didUpdateWidget(ItemTile old) {
     super.didUpdateWidget(old);
-    if (old.item.thumbnail != widget.item.thumbnail || old.item.id != widget.item.id) _load();
+    if (old.item.thumbnail != widget.item.thumbnail ||
+        old.item.id != widget.item.id)
+      _load();
   }
 
   void _load() {
@@ -52,7 +54,8 @@ class _ItemTileState extends State<ItemTile> {
     _tint = Tints.peek(url);
     if (_tint == null && url != null) {
       Tints.of(url).then((c) {
-        if (mounted && widget.item.thumbnail == url && c != null) setState(() => _tint = c);
+        if (mounted && widget.item.thumbnail == url && c != null)
+          setState(() => _tint = c);
       });
     }
   }
@@ -65,11 +68,17 @@ class _ItemTileState extends State<ItemTile> {
       ItemState.done => (Ph.dotsThree, 'More'),
       ItemState.failed => (PhBold.arrowClockwise, 'Try again'),
       ItemState.paused => (PhFill.play, 'Resume'),
-      _ => i.isLive && i.state == ItemState.running ? (PhFill.stop, 'Stop and save') : (PhFill.pause, 'Pause'),
+      _ =>
+        i.isLive && i.state == ItemState.running
+            ? (PhFill.stop, 'Stop and save')
+            : (PhFill.pause, 'Pause'),
     };
-    final moving = i.state == ItemState.running || i.state == ItemState.finishing;
+    final moving =
+        i.state == ItemState.running || i.state == ItemState.finishing;
     final progress = switch (i.state) {
-      ItemState.running || ItemState.paused || ItemState.finishing => i.isLive ? null : i.fraction,
+      ItemState.running ||
+      ItemState.paused ||
+      ItemState.finishing => i.isLive ? null : i.fraction,
       ItemState.queued when i.done > 0 => i.fraction,
       _ => null,
     };
@@ -85,19 +94,32 @@ class _ItemTileState extends State<ItemTile> {
       padding: const EdgeInsets.all(YfSpace.m),
       child: Row(
         children: [
-          Artwork(url: i.thumbnail, icon: iconOf(i), size: 50, radius: YfRadii.badge),
+          Artwork(
+            url: i.thumbnail,
+            icon: iconOf(i),
+            size: 50,
+            radius: YfRadii.badge,
+          ),
           const SizedBox(width: YfSpace.m),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               spacing: 3,
               children: [
-                Text(i.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: YfType.strong.copyWith(color: c.ink)),
+                Text(
+                  i.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: YfType.strong.copyWith(color: c.ink),
+                ),
                 Text(
                   status(i, widget.hold),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: YfType.caption.copyWith(color: failed ? c.warn : c.inkSoft, fontFeatures: const [FontFeature.tabularFigures()]),
+                  style: YfType.caption.copyWith(
+                    color: failed ? c.warn : c.inkSoft,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
               ],
             ),
@@ -105,16 +127,28 @@ class _ItemTileState extends State<ItemTile> {
           if (progress != null && i.state != ItemState.queued)
             Padding(
               padding: const EdgeInsets.only(left: YfSpace.s),
-              child: Text('${(progress * 100).floor()}%', style: YfType.number.copyWith(color: c.ink)),
+              child: Text(
+                '${(progress * 100).floor()}%',
+                style: YfType.number.copyWith(color: c.ink),
+              ),
             ),
           const SizedBox(width: YfSpace.s),
           if (selected != null)
             SizedBox.square(
               dimension: YfSize.minTap,
-              child: Icon(selected ? PhFill.checkCircle : Ph.circle, size: 24, color: selected ? c.accentText : c.inkSoft),
+              child: Icon(
+                selected ? PhFill.checkCircle : Ph.circle,
+                size: 24,
+                color: selected ? c.accentText : c.inkSoft,
+              ),
             )
           else
-            YfIconButton(icon: icon, label: label, color: c.raised, onTap: widget.onAction),
+            YfIconButton(
+              icon: icon,
+              label: label,
+              color: c.raised,
+              onTap: widget.onAction,
+            ),
         ],
       ),
     );

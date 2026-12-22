@@ -7,7 +7,8 @@ import 'fmt.dart' as fmt;
 const speeds = [0, 250000, 500000, 1000000, 2000000, 5000000, 10000000];
 
 /// Asks for a speed limit. Null when nothing was chosen.
-Future<int?> askSpeed(BuildContext context, int now) => showYfSheet<int>(context, builder: (_) => _SpeedSheet(now: now));
+Future<int?> askSpeed(BuildContext context, int now) =>
+    showYfSheet<int>(context, builder: (_) => _SpeedSheet(now: now));
 
 class _SpeedSheet extends StatefulWidget {
   const _SpeedSheet({required this.now});
@@ -42,7 +43,10 @@ class _SpeedSheetState extends State<_SpeedSheet> {
         Text('Speed limit', style: YfType.heading.copyWith(color: c.ink)),
         YfChips<int>(
           inCard: true,
-          choices: [for (final s in speeds) YfChoice(s, s == 0 ? 'No limit' : fmt.speed(s))],
+          choices: [
+            for (final s in speeds)
+              YfChoice(s, s == 0 ? 'No limit' : fmt.speed(s)),
+          ],
           value: widget.now,
           onChanged: (s) => Navigator.of(context).pop(s),
         ),

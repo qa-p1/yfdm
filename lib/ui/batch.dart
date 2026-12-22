@@ -41,7 +41,12 @@ class _BatchPageState extends State<BatchPage> {
       showYfToast(context, 'There are no links in that file');
       return;
     }
-    setState(() => _text.text = [_text.text.trim(), ...found].where((s) => s.isNotEmpty).join('\n'));
+    setState(
+      () => _text.text = [
+        _text.text.trim(),
+        ...found,
+      ].where((s) => s.isNotEmpty).join('\n'),
+    );
   }
 
   void _start(List<String> urls) {
@@ -53,7 +58,12 @@ class _BatchPageState extends State<BatchPage> {
       skipKnown: _skip,
     );
     Navigator.of(context).pop();
-    showYfToast(context, n == 0 ? 'You already have all of these' : '${count(n, 'download')} added');
+    showYfToast(
+      context,
+      n == 0
+          ? 'You already have all of these'
+          : '${count(n, 'download')} added',
+    );
   }
 
   @override
@@ -62,29 +72,73 @@ class _BatchPageState extends State<BatchPage> {
     return YfPage(
       title: 'Many links',
       bottom: YfPrimaryButton(
-        label: urls.isEmpty ? 'Paste some links first' : 'Download ${count(urls.length, 'link')}',
+        label: urls.isEmpty
+            ? 'Paste some links first'
+            : 'Download ${count(urls.length, 'link')}',
         icon: PhBold.arrowDown,
         onTap: urls.isEmpty ? null : () => _start(urls),
       ),
       children: [
-        YfField(controller: _text, hint: 'One link per line, or any text with links in it', onPage: true, lines: 8, onChanged: (_) => setState(() {})),
-        YfQuietButton(label: 'Open a text file', icon: Ph.fileText, onPage: true, onTap: _import),
+        YfField(
+          controller: _text,
+          hint: 'One link per line, or any text with links in it',
+          onPage: true,
+          lines: 8,
+          onChanged: (_) => setState(() {}),
+        ),
+        YfQuietButton(
+          label: 'Open a text file',
+          icon: Ph.fileText,
+          onPage: true,
+          onTap: _import,
+        ),
         YfCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: YfSpace.l,
             children: [
-              YfSegmented<bool>(values: const [false, true], labels: const ['Video', 'Audio'], value: _audio, onChanged: (v) => setState(() => _audio = v)),
-              if (_audio) SoundChooser(recipe: _recipe, onChanged: (r) => setState(() => _recipe = r)) else HeightChips(value: _height, onChanged: (h) => setState(() => _height = h)),
-              YfSwitchRow(icon: Ph.checks, title: 'Leave out what you have', value: _skip, onChanged: (v) => setState(() => _skip = v)),
-              if (_more)
-                RecipeEditor(recipe: _recipe, kind: _audio ? ChoiceKind.audio : ChoiceKind.video, defaults: true, onChanged: (r) => setState(() => _recipe = r))
+              YfSegmented<bool>(
+                values: const [false, true],
+                labels: const ['Video', 'Audio'],
+                value: _audio,
+                onChanged: (v) => setState(() => _audio = v),
+              ),
+              if (_audio)
+                SoundChooser(
+                  recipe: _recipe,
+                  onChanged: (r) => setState(() => _recipe = r),
+                )
               else
-                YfQuietButton(label: 'More choices', icon: Ph.slidersHorizontal, onTap: () => setState(() => _more = true)),
+                HeightChips(
+                  value: _height,
+                  onChanged: (h) => setState(() => _height = h),
+                ),
+              YfSwitchRow(
+                icon: Ph.checks,
+                title: 'Leave out what you have',
+                value: _skip,
+                onChanged: (v) => setState(() => _skip = v),
+              ),
+              if (_more)
+                RecipeEditor(
+                  recipe: _recipe,
+                  kind: _audio ? ChoiceKind.audio : ChoiceKind.video,
+                  defaults: true,
+                  onChanged: (r) => setState(() => _recipe = r),
+                )
+              else
+                YfQuietButton(
+                  label: 'More choices',
+                  icon: Ph.slidersHorizontal,
+                  onTap: () => setState(() => _more = true),
+                ),
             ],
           ),
         ),
-        Text('Plain files are saved as they are. A playlist link brings in the whole playlist.', style: YfType.caption.copyWith(color: context.yf.inkSoft)),
+        Text(
+          'Plain files are saved as they are. A playlist link brings in the whole playlist.',
+          style: YfType.caption.copyWith(color: context.yf.inkSoft),
+        ),
       ],
     );
   }
