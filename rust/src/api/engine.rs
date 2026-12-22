@@ -144,6 +144,25 @@ pub async fn save_page(url: String, dir: String, stem: String) -> Result<(String
     .await
 }
 
+/// A small file or API answer, through the same proxy as everything else.
+pub async fn http_get(url: String, max: u32) -> Result<Vec<u8>> {
+    on_engine(async move {
+        let mut resp = core::net::page_client().get(&url).send().await?;
+        if !resp.status().is_success() {
+            return Err(anyhow!(core::net::status_error(resp.status().as_u16())));
+        }
+        let mut out = Vec::new();
+        while let Some(b) = resp.chunk().await? {
+            out.extend_from_slice(&b);
+            if out.len() > max as usize {
+                return Err(anyhow!("answer too big"));
+            }
+        }
+        Ok(out)
+    })
+    .await
+}
+
 /// Bytes free where `path` is, or null when the system won't say.
 #[flutter_rust_bridge::frb(sync)]
 pub fn free_space(path: String) -> Option<u64> {

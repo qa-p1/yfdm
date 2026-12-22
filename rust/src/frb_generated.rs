@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -450686899;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1156668267;
 
 // Section: executor
 
@@ -217,6 +217,43 @@ fn wire__crate__api__engine__free_space_impl(
                 let output_ok = Ok::<_, ()>(crate::api::engine::free_space(api_path))?;
                 std::result::Result::Ok(output_ok)
             })())
+        },
+    )
+}
+fn wire__crate__api__engine__http_get_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "http_get",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_url = <String>::sse_decode(&mut deserializer);
+            let api_max = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let output_ok = crate::api::engine::http_get(api_url, api_max).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
         },
     )
 }
@@ -1024,16 +1061,17 @@ fn pde_ffi_dispatcher_primary_impl(
         1 => wire__crate__api__engine__engine_configure_impl(port, ptr, rust_vec_len, data_len),
         2 => wire__crate__api__engine__engine_events_impl(port, ptr, rust_vec_len, data_len),
         3 => wire__crate__api__engine__engine_init_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__engine__init_app_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__engine__job_cancel_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__engine__job_finish_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__engine__job_pause_impl(port, ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__engine__job_set_limit_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__engine__job_start_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__engine__js_eval_impl(port, ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__engine__link_probe_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__engine__save_page_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__engine__stream_variants_impl(port, ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__engine__http_get_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__engine__init_app_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__engine__job_cancel_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__engine__job_finish_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__engine__job_pause_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__engine__job_set_limit_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__engine__job_start_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__engine__js_eval_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__engine__link_probe_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__engine__save_page_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__engine__stream_variants_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1048,7 +1086,7 @@ fn pde_ffi_dispatcher_sync_impl(
     match func_id {
         4 => wire__crate__api__engine__free_path_impl(ptr, rust_vec_len, data_len),
         5 => wire__crate__api__engine__free_space_impl(ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__engine__safe_file_stem_impl(ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__engine__safe_file_stem_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

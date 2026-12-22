@@ -3,11 +3,33 @@
 /// holds, or at the very least the page.
 library;
 
+import 'dart:convert';
+
 import '../src/rust/api/engine.dart' as rust;
 import '../src/rust/api/types.dart' as rt;
+import 'engine.dart';
 import 'extractor.dart';
 import 'models.dart';
 import 'options.dart';
+
+/// Every link in a text or an imported file, each once, in order.
+List<String> extractUrls(String text) {
+  final out = <String>{};
+  for (final m in RegExp(
+    r'''https?://[^\s<>"'`]+''',
+    caseSensitive: false,
+  ).allMatches(text)) {
+    final u = extractUrl(m[0]!);
+    if (u != null) out.add(u);
+  }
+  // A plain list may leave the https:// out.
+  for (final line in text.split(RegExp(r'\s+'))) {
+    if (line.contains('://') || !line.contains('/')) continue;
+    final u = extractUrl(line);
+    if (u != null) out.add(u);
+  }
+  return out.toList();
+}
 
 /// Pull the first link out of shared text ("look at this https://…").
 String? extractUrl(String text) {
@@ -67,20 +89,23 @@ String _extOf(String url, {String fallback = 'bin'}) {
 String _nameOf(String url) {
   final segs =
       Uri.tryParse(url)?.pathSegments.where((s) => s.isNotEmpty).toList() ?? [];
-  return segs.isEmpty ? hostLabel(url) : Uri.decodeComponent(segs.last);
+  return segs.isEmpty ? hostLabel(url) : segs.last;
 }
 
 class Resolver {
-  Resolver({this.useExtractor = true});
+  Resolver({this.useExtractor = true, Engine? engine})
+    : engine = engine ?? RustEngine();
   final bool useExtractor;
+  final Engine engine;
 
-  Future<LinkResult> resolve(String url, {int depth = 0}) async {
+  /// [limit] is how much of a list to read.
+  Future<LinkResult> resolve(String url, {int depth = 0, int? limit}) async {
     final rustFuture = rust
         .linkProbe(url: url)
         .then<rt.LinkProbe?>((v) => v, onError: (_) => null);
     final pyFuture = useExtractor
         ? Extractor.instance
-              .probe(url)
+              .probe(url, limit: limit)
               .then<Object>((v) => v, onError: (Object e) => e)
         : Future<Object>.value(ExtractorError('offline', 'off'));
 
@@ -102,7 +127,7 @@ class Resolver {
             url: url,
             kind: LinkKind.playlist,
             title: py['title'] as String?,
-            site: buildMediaResult(py, hasFfmpeg: false).site,
+            site: siteName(py['site'] as String?) ?? hostLabel(url),
             uploader: py['uploader'] as String?,
             thumbnail: py['thumbnail'] as String? ?? probe?.thumbnail,
             entries: (py['entries'] as List? ?? [])
@@ -117,14 +142,14 @@ class Resolver {
                   ),
                 )
                 .toList(),
+            more: py['more'] == true,
           );
         case 'redirect':
-          if (depth < 3) return resolve('${py['target']}', depth: depth + 1);
+          if (depth < 3) {
+            return resolve('${py['target']}', depth: depth + 1, limit: limit);
+          }
         case 'media':
-          final r = buildMediaResult(
-            py,
-            hasFfmpeg: Extractor.instance.hasFfmpeg,
-          );
+          final r = buildMediaResult(py);
           if (r.hasMedia) {
             return probe == null ? r : _withPageExtras(r, probe);
           }
@@ -132,6 +157,9 @@ class Resolver {
     }
 
     final code = py is ExtractorError ? py.code : 'unsupported';
+    final detail = py is ExtractorError && py.message.isNotEmpty
+        ? py.message
+        : null;
     if (probe != null && probe.status >= 400) {
       final issue = switch (probe.status) {
         401 || 403 => code == 'unsupported' ? Issue.signIn : issueFor(code),
@@ -139,18 +167,25 @@ class Resolver {
         451 => Issue.region,
         _ => issueFor(code == 'unsupported' ? 'network' : code),
       };
-      return LinkResult(url: url, kind: LinkKind.problem, issue: issue);
+      return LinkResult(
+        url: url,
+        kind: LinkKind.problem,
+        issue: issue,
+        detail: ['HTTP ${probe.status}', ?detail].join(', '),
+      );
     }
     if (probe == null) {
       return LinkResult(
         url: url,
         kind: LinkKind.problem,
         issue: issueFor(code == 'unsupported' ? 'network' : code),
+        detail: detail,
       );
     }
     return await pageResult(
       probe,
       issue: code == 'unsupported' ? null : issueFor(code),
+      detail: detail,
     );
   }
 
@@ -197,72 +232,97 @@ class Resolver {
     String? thumbnail,
     Map<String, String> headers = const {},
   }) async {
-    final choices = <Choice>[];
+    final list = [for (final e in headers.entries) (e.key, e.value)];
+    var variants = const <rt.StreamVariant>[];
     try {
-      final vs = await rust.streamVariants(
-        url: url,
-        headers: headers.entries.map((e) => (e.key, e.value)).toList(),
-      );
-      final seen = <int>{};
-      for (final v in vs) {
-        final h = v.height?.toInt();
-        final rung = h == null ? null : rungFor(h);
-        if (rung != null && !seen.add(rung)) continue;
-        // Separate audio tracks can't be joined from transport streams: keep muxed variants.
-        if (v.audioUrl != null) continue;
-        choices.add(
-          Choice(
-            key: rung == null ? 's:${v.bandwidth}' : 'v:$rung',
-            kind: ChoiceKind.video,
-            label: rung == null
-                ? '${(v.bandwidth.toInt() / 1000).round()} kbps'
-                : qualityLabel(rung),
-            detail: 'Stream',
-            height: rung,
-            plan: EnginePlan(
-              parts: [
-                PartData(
-                  kind: PartKindData.hls,
-                  url: v.url,
-                  headers: headers,
-                  ext: 'ts',
-                ),
-              ],
-              ext: 'ts',
-            ),
+      variants = await rust.streamVariants(url: url, headers: list);
+    } catch (_) {
+      // Still worth offering: the download itself says what is wrong.
+    }
+    final live = await _isLive(variants.isEmpty ? url : variants.first.url);
+    PartData part(String u, PartRole role) => PartData(
+      kind: PartKindData.hls,
+      url: u,
+      headers: headers,
+      ext: 'ts',
+      role: role,
+      live: live,
+    );
+    final choices = <Choice>[];
+    final seen = <int>{};
+    for (final v in variants) {
+      final h = v.height?.toInt();
+      final rung = h == null ? null : rungFor(h);
+      if (rung != null && !seen.add(rung)) continue;
+      final sound = v.audioUrl;
+      choices.add(
+        Choice(
+          key: rung == null ? 's:${v.bandwidth}' : 'v:$rung',
+          kind: ChoiceKind.video,
+          label: rung == null
+              ? '${(v.bandwidth.toInt() / 1000).round()} kbps'
+              : qualityLabel(rung),
+          detail: live ? 'Live' : 'Stream',
+          height: rung,
+          plan: EnginePlan(
+            parts: [
+              part(v.url, sound == null ? PartRole.main : PartRole.video),
+              if (sound != null) part(sound, PartRole.audio),
+            ],
+            mux: sound != null,
+            ext: 'mp4',
           ),
-        );
-      }
-    } catch (_) {}
+        ),
+      );
+    }
+    choices.sort((a, b) => (b.height ?? 0).compareTo(a.height ?? 0));
     if (choices.isEmpty) {
       choices.add(
         Choice(
           key: 'v:best',
           kind: ChoiceKind.video,
           label: 'Best',
-          detail: 'Stream',
-          plan: EnginePlan(
-            parts: [
-              PartData(
-                kind: PartKindData.hls,
-                url: url,
-                headers: headers,
-                ext: 'ts',
-              ),
-            ],
-            ext: 'ts',
-          ),
+          detail: live ? 'Live' : 'Stream',
+          plan: EnginePlan(parts: [part(url, PartRole.main)], ext: 'mp4'),
         ),
       );
     }
+    // Sound alone comes from the smallest stream.
+    final low = (choices.last.plan as EnginePlan).parts;
     return LinkResult(
       url: url,
       kind: LinkKind.media,
       title: title,
       thumbnail: thumbnail,
       site: hostLabel(url),
+      isLive: live,
       video: choices,
+      audio: [
+        Choice(
+          key: 'a:best',
+          kind: ChoiceKind.audio,
+          label: 'Best audio',
+          detail: low.length > 1 ? 'Stream' : 'Taken from the video',
+          plan: EnginePlan(
+            parts: [low.last.as(role: PartRole.main)],
+            ext: 'm4a',
+          ),
+        ),
+      ],
     );
+  }
+
+  /// A playlist that doesn't say where it ends is still going on.
+  Future<bool> _isLive(String url) async {
+    try {
+      final t = utf8.decode(
+        await engine.get(url, max: 8 << 20),
+        allowMalformed: true,
+      );
+      return t.contains('#EXTINF') && !t.contains('#EXT-X-ENDLIST');
+    } catch (_) {
+      return false;
+    }
   }
 
   LinkResult _withPageExtras(LinkResult r, rt.LinkProbe p) {
@@ -275,7 +335,11 @@ class Resolver {
     );
   }
 
-  Future<LinkResult> pageResult(rt.LinkProbe p, {Issue? issue}) async {
+  Future<LinkResult> pageResult(
+    rt.LinkProbe p, {
+    Issue? issue,
+    String? detail,
+  }) async {
     final extras = pageChoices(p);
     final video = <Choice>[];
     final audio = <Choice>[];
@@ -338,6 +402,7 @@ class Resolver {
       files: extras.files,
       page: extras.page,
       issue: hasMedia ? null : issue,
+      detail: hasMedia ? null : detail,
     );
   }
 
@@ -398,15 +463,10 @@ class Resolver {
       key: 'page',
       kind: ChoiceKind.page,
       label: 'Save page',
-      detail: 'HTML',
+      detail: 'With its pictures, in one file',
       url: p.finalUrl,
       name: p.title ?? hostLabel(p.finalUrl),
-      plan: EnginePlan(
-        parts: [
-          PartData(kind: PartKindData.http, url: p.finalUrl, ext: 'html'),
-        ],
-        ext: 'html',
-      ),
+      plan: PagePlan(url: p.finalUrl),
     );
     return (images: images, files: files, page: page);
   }

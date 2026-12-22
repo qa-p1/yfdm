@@ -306,11 +306,8 @@ async fn run_part(part: PartSpec, dest: PathBuf, ctl: Ctl) -> Result<()> {
 async fn fetch_part(part: &PartSpec, dest: &Path, ctl: &Ctl) -> Result<()> {
     match part.kind {
         PartKind::Http => http_dl::download(&part.url, &part.headers, dest, part.size_hint, ctl).await,
-        PartKind::Hls if part.live => segments::record(&part.url, &part.headers, dest, ctl).await,
-        PartKind::Hls => {
-            let plan = segments::load_plan(&part.url, &part.headers).await?;
-            segments::download(&plan, &part.headers, dest, ctl).await
-        }
+        // Records while the stream is live, downloads normally when it is not.
+        PartKind::Hls => segments::record(&part.url, &part.headers, dest, ctl).await,
         PartKind::Segments => {
             let plan = segments::plan_from_urls(part.init_url.clone(), part.segment_urls.clone());
             segments::download(&plan, &part.headers, dest, ctl).await

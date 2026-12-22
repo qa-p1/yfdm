@@ -74,6 +74,10 @@ Future<(String, int)> savePage({
 }) =>
     RustLib.instance.api.crateApiEngineSavePage(url: url, dir: dir, stem: stem);
 
+/// A small file or API answer, through the same proxy as everything else.
+Future<Uint8List> httpGet({required String url, required int max}) =>
+    RustLib.instance.api.crateApiEngineHttpGet(url: url, max: max);
+
 /// Bytes free where `path` is, or null when the system won't say.
 BigInt? freeSpace({required String path}) =>
     RustLib.instance.api.crateApiEngineFreeSpace(path: path);

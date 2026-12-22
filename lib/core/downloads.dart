@@ -1,20 +1,110 @@
-/// The download list: starts, tracks, pauses, resumes and remembers jobs.
+/// The download list: decides what runs when, keeps it going through lost
+/// connections and restarts, and hands fetched parts to the finisher.
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
-import '../src/rust/api/engine.dart' as rust;
-import '../src/rust/api/types.dart' as rt;
+import 'engine.dart';
 import 'extractor.dart';
+import 'finish.dart';
+import 'history.dart';
+import 'media_tool.dart';
 import 'models.dart';
+import 'naming.dart';
+import 'options.dart';
+import 'recipe.dart';
 import 'resolver.dart';
+import 'settings.dart';
+import 'sponsors.dart';
+import 'store.dart';
 
-enum ItemState { preparing, queued, running, merging, paused, done, failed }
+enum ItemState { queued, preparing, running, finishing, paused, done, failed }
+
+/// Why waiting downloads are not starting.
+enum Hold { paused, offline, wifi, schedule }
+
+/// What is known about the thing being downloaded, for its name and tags.
+class About {
+  const About({
+    this.id,
+    this.site,
+    this.uploader,
+    this.artist,
+    this.track,
+    this.album,
+    this.date,
+    this.duration,
+    this.chapters = const [],
+    this.playlist,
+    this.number,
+    this.count,
+  });
+  final String? id;
+  final String? site;
+  final String? uploader;
+  final String? artist;
+  final String? track;
+  final String? album;
+  final String? date;
+  final double? duration;
+  final List<Chapter> chapters;
+  final String? playlist;
+  final int? number;
+  final int? count;
+
+  /// The same place in a playlist, with what [r] says about the item.
+  About fill(LinkResult r) => About(
+    id: r.id ?? id,
+    site: r.site ?? site,
+    uploader: r.uploader ?? uploader,
+    artist: r.artist ?? artist,
+    track: r.track ?? track,
+    album: r.album ?? album,
+    date: r.date ?? date,
+    duration: r.duration ?? duration,
+    chapters: r.chapters.isEmpty ? chapters : r.chapters,
+    playlist: playlist,
+    number: number,
+    count: count,
+  );
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'site': site,
+    'uploader': uploader,
+    'artist': artist,
+    'track': track,
+    'album': album,
+    'date': date,
+    'duration': duration,
+    'chapters': chapters.map((c) => c.toJson()).toList(),
+    'playlist': playlist,
+    'number': number,
+    'count': count,
+  }..removeWhere((_, v) => v == null || v is List && v.isEmpty);
+
+  factory About.fromJson(Map<String, Object?> j) => About(
+    id: j['id'] as String?,
+    site: j['site'] as String?,
+    uploader: j['uploader'] as String?,
+    artist: j['artist'] as String?,
+    track: j['track'] as String?,
+    album: j['album'] as String?,
+    date: j['date'] as String?,
+    duration: (j['duration'] as num?)?.toDouble(),
+    chapters: [
+      for (final c in (j['chapters'] as List? ?? []).cast<Map>())
+        Chapter.fromJson(c.cast()),
+    ],
+    playlist: j['playlist'] as String?,
+    number: (j['number'] as num?)?.toInt(),
+    count: (j['count'] as num?)?.toInt(),
+  );
+}
 
 class DownloadItem {
   DownloadItem({
@@ -23,52 +113,93 @@ class DownloadItem {
     required this.sourceUrl,
     required this.kind,
     required this.label,
-    required this.detail,
     required this.dir,
+    this.detail = '',
     this.choiceKey,
     this.plan,
     this.thumbnail,
-    this.site,
+    this.about = const About(),
+    this.recipe = const Recipe(),
+    this.name,
     this.state = ItemState.queued,
     this.done = 0,
     this.total = 0,
-    this.speed = 0,
     this.path,
+    this.files = const [],
     this.errorKind,
-    this.note,
+    this.errorText,
+    this.order = 0,
+    this.speedLimit = 0,
     DateTime? created,
+    this.finished,
   }) : created = created ?? DateTime.now();
 
   final String id;
   String title;
   final String sourceUrl;
-  final ChoiceKind kind;
-  final String label;
-  final String detail;
-  final String dir;
+  ChoiceKind kind;
+  String label;
+  String detail;
+  String dir;
   String? choiceKey;
   Plan? plan;
   String? thumbnail;
-  String? site;
+  About about;
+  Recipe recipe;
+
+  /// A name the user typed, instead of the pattern.
+  String? name;
   ItemState state;
   int done;
   int total;
-  double speed;
+  double speed = 0;
+
+  /// The file, or the folder when one download became many files.
   String? path;
+
+  /// Every file it made.
+  List<String> files;
   String? errorKind;
-  String? note;
+
+  /// What went wrong in the words of the site or system, for "copy details".
+  String? errorText;
+
+  /// Lower runs first.
+  double order;
+  int speedLimit;
   final DateTime created;
+  DateTime? finished;
+
+  /// Starts now, whatever the queue, the schedule or Wi-Fi say.
+  bool force = false;
+
+  int _tries = 0;
+  int _refreshes = 0;
+  int _mark = 0;
+  DateTime? _notBefore;
+
+  /// Goes up whenever the work is stopped, so late answers are ignored.
+  int _run = 0;
+  Stopper? _stopper;
 
   double? get fraction => total > 0 ? (done / total).clamp(0, 1) : null;
   bool get isActive =>
-      state == ItemState.running ||
-      state == ItemState.queued ||
-      state == ItemState.merging ||
-      state == ItemState.preparing;
+      state != ItemState.paused &&
+      state != ItemState.done &&
+      state != ItemState.failed;
+  bool get isWorking => isActive && state != ItemState.queued;
+
+  /// Waiting to try again after a lost connection.
+  bool get isRetrying => state == ItemState.queued && _notBefore != null;
   bool get isMedia =>
       kind == ChoiceKind.video ||
       kind == ChoiceKind.videoOnly ||
       kind == ChoiceKind.audio;
+  bool get isLive => switch (plan) {
+    EnginePlan(:final parts) => parts.any((x) => x.live),
+    _ => false,
+  };
+  String? get site => about.site;
 
   Map<String, Object?> toJson() => {
     'id': id,
@@ -79,91 +210,177 @@ class DownloadItem {
     'detail': detail,
     'dir': dir,
     'choice': choiceKey,
-    'plan': plan?.toJson(),
+    'plan': state == ItemState.done ? null : plan?.toJson(),
     'thumb': thumbnail,
-    'site': site,
+    'about': about.toJson(),
+    'recipe': recipe.toJson(),
+    'name': name,
     'state': state.name,
     'done': done,
     'total': total,
     'path': path,
+    'files': files,
     'error': errorKind,
-    'note': note,
+    'errorText': errorText,
+    'order': order,
+    'limit': speedLimit,
     'created': created.toIso8601String(),
+    'finished': finished?.toIso8601String(),
   };
 
   factory DownloadItem.fromJson(Map<String, Object?> j) {
-    var state = ItemState.values.byName(j['state'] as String? ?? 'paused');
-    // Anything that was moving when the app closed waits for a tap.
-    if (state == ItemState.running ||
-        state == ItemState.queued ||
-        state == ItemState.merging ||
-        state == ItemState.preparing) {
-      state = ItemState.paused;
-    }
+    final about = (j['about'] as Map?)?.cast<String, Object?>();
+    final path = j['path'] as String?;
     return DownloadItem(
       id: j['id'] as String,
       title: j['title'] as String? ?? 'Download',
       sourceUrl: j['source'] as String? ?? '',
-      kind: ChoiceKind.values.byName(j['kind'] as String? ?? 'file'),
+      kind: ChoiceKind.values.asNameMap()[j['kind']] ?? ChoiceKind.file,
       label: j['label'] as String? ?? '',
       detail: j['detail'] as String? ?? '',
       dir: j['dir'] as String? ?? '',
       choiceKey: j['choice'] as String?,
       plan: j['plan'] == null ? null : Plan.fromJson((j['plan'] as Map).cast()),
       thumbnail: j['thumb'] as String?,
-      site: j['site'] as String?,
-      state: state,
+      // The first version only kept the site.
+      about: about == null
+          ? About(site: j['site'] as String?)
+          : About.fromJson(about),
+      recipe: j['recipe'] == null
+          ? const Recipe()
+          : Recipe.fromJson((j['recipe'] as Map).cast()),
+      name: j['name'] as String?,
+      state: ItemState.values.asNameMap()[j['state']] ?? ItemState.queued,
       done: (j['done'] as num?)?.toInt() ?? 0,
       total: (j['total'] as num?)?.toInt() ?? 0,
-      path: j['path'] as String?,
+      path: path,
+      files: (j['files'] as List?)?.cast<String>() ?? [?path],
       errorKind: j['error'] as String?,
-      note: j['note'] as String?,
+      errorText: j['errorText'] as String?,
+      order: (j['order'] as num?)?.toDouble() ?? 0,
+      speedLimit: (j['limit'] as num?)?.toInt() ?? 0,
       created: DateTime.tryParse(j['created'] as String? ?? ''),
+      finished: DateTime.tryParse(j['finished'] as String? ?? ''),
     );
   }
 }
 
+/// Fetches formats the engine can't, through the extractor.
+typedef ExtractorFetch = Future<List<String>> Function({
+  required String jobId,
+  required String url,
+  required List<String> formats,
+  required String dir,
+  required int connections,
+  required int speedLimit,
+  required void Function(int done, int total, double speed) onProgress,
+});
+
 class Downloads extends ChangeNotifier {
   Downloads({
-    required this.storeFile,
-    required this.downloadDir,
+    required this.settings,
+    required this.history,
+    required this.engine,
+    required File storeFile,
+    required this.usualDir,
+    required this.workDir,
+    MediaTool? tool,
     Resolver? resolver,
-  }) : resolver = resolver ?? Resolver();
+    ExtractorFetch? fetch,
+    void Function(String id)? stopFetch,
+    this.sameHome,
+  }) : _store = JsonFile(storeFile),
+       finisher = Finisher(tool ?? BuiltInTool()),
+       resolver = resolver ?? Resolver(engine: engine),
+       _fetch = fetch ?? Extractor.instance.download,
+       _stopFetch = stopFetch ?? Extractor.instance.cancelDownload {
+    settings.addListener(_onSettings);
+  }
 
-  final File storeFile;
-  String downloadDir;
+  final Settings settings;
+  final History history;
+  final Engine engine;
+  final Finisher finisher;
   final Resolver resolver;
+  final JsonFile _store;
+  final ExtractorFetch _fetch;
+  final void Function(String id) _stopFetch;
+
+  /// Where files go unless the user chose a folder.
+  final String usualDir;
+
+  /// The app's own folder for unfinished files.
+  final String workDir;
+
+  /// iPhones move the app's folder with every update: this turns a stored
+  /// path into where it is now.
+  final String Function(String path)? sameHome;
+
+  void Function(DownloadItem)? onDone;
+  void Function(DownloadItem)? onFailed;
+
+  /// Newest first.
   final List<DownloadItem> items = [];
-  StreamSubscription<rt.JobEvent>? _sub;
-  Timer? _saveTimer;
+  StreamSubscription<JobEvent>? _sub;
+  Timer? _timer;
   int _seq = 0;
+  bool _online = true;
+  bool _metered = false;
+
+  /// Jobs the engine still has, and those it was told to stop.
+  final _inEngine = <String>{};
+  final _stopping = <String>{};
+
+  /// Ways to hear from jobs that are not the item's own (subtitles, cover).
+  final _side = <String, Completer<String?>>{};
 
   Future<void> load() async {
-    try {
-      if (storeFile.existsSync()) {
-        final list = jsonDecode(await storeFile.readAsString()) as List;
-        items.addAll(list.map((e) => DownloadItem.fromJson((e as Map).cast())));
+    final j = await _store.read();
+    if (j is List) {
+      for (final e in j) {
+        try {
+          items.add(DownloadItem.fromJson((e as Map).cast()));
+        } catch (_) {
+          // One entry that can't be read must not lose the others.
+        }
       }
-    } catch (_) {}
-    _sub = rust.engineEvents().listen(_onEvent);
+    }
+    final home = sameHome;
+    for (final i in items) {
+      if (home != null) {
+        i
+          ..dir = home(i.dir)
+          ..path = i.path == null ? null : home(i.path!)
+          ..files = i.files.map(home).toList();
+      }
+      if (i.isActive) {
+        i.state = settings.autoResume ? ItemState.queued : ItemState.paused;
+      } else if (i.state == ItemState.failed &&
+          settings.autoResume &&
+          _passing.contains(i.errorKind)) {
+        i.state = ItemState.queued;
+      }
+    }
+    _sub = engine.events().listen(_onEvent);
+    _configure();
+    _timer = Timer.periodic(const Duration(seconds: 15), (_) => _pump());
+    _pump();
     notifyListeners();
   }
 
   @override
   void dispose() {
+    settings.removeListener(_onSettings);
     _sub?.cancel();
-    _saveTimer?.cancel();
+    _timer?.cancel();
     super.dispose();
   }
 
-  void _save() {
-    _saveTimer?.cancel();
-    _saveTimer = Timer(const Duration(milliseconds: 600), () async {
-      final data = jsonEncode(items.map((i) => i.toJson()).toList());
-      final tmp = File('${storeFile.path}.tmp');
-      await tmp.writeAsString(data);
-      await tmp.rename(storeFile.path);
-    });
+  Future<void> flush() => _store.flush();
+
+  void _changed({bool save = true}) {
+    if (save) _store.write(() => items.map((i) => i.toJson()).toList());
+    notifyListeners();
   }
 
   DownloadItem? byId(String id) {
@@ -173,317 +390,1002 @@ class Downloads extends ChangeNotifier {
     return null;
   }
 
-  void _onEvent(rt.JobEvent e) {
-    final item = byId(e.id);
-    if (item == null) return;
-    switch (e.state) {
-      case rt.JobState.queued:
-        item.state = ItemState.queued;
-      case rt.JobState.running:
-        item.state = ItemState.running;
-        item.done = e.done.toInt();
-        item.total = e.total.toInt();
-        item.speed = e.speed.toDouble();
-      case rt.JobState.merging:
-        item.state = ItemState.merging;
-        item.speed = 0;
-      case rt.JobState.paused:
-        item.state = ItemState.paused;
-        item.speed = 0;
-      case rt.JobState.done:
-        item.state = ItemState.done;
-        item.path = e.path;
-        item.note = e.note;
-        item.done = e.done.toInt();
-        item.total = e.total.toInt();
-        item.speed = 0;
-      case rt.JobState.failed:
-        if (e.errorKind == 'expired' && item.note != 'refreshed') {
-          // Media links expire after a few hours: fetch fresh ones and carry on.
-          item.note = 'refreshed';
-          _refreshAndRestart(item);
-          return;
-        }
-        item.state = ItemState.failed;
-        item.errorKind = e.errorKind;
-        item.speed = 0;
-        debugPrint('job ${e.id} failed: ${e.error}');
-      case rt.JobState.cancelled:
-        return;
-    }
-    notifyListeners();
-    _save();
-  }
+  // ---- adding -------------------------------------------------------------
 
   String _newId() =>
       '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}${(_seq++).toRadixString(36)}';
 
-  String _stemFor(LinkResult r, Choice c) {
-    if (c.kind == ChoiceKind.file ||
-        c.kind == ChoiceKind.image ||
-        c.kind == ChoiceKind.page) {
-      return c.name ?? c.label;
-    }
-    final base = r.title ?? hostLabel(r.url);
-    return switch (c.kind) {
-      ChoiceKind.videoOnly => '$base (video only)',
-      _ => base,
-    };
+  double _last() => items.fold(0.0, (m, i) => i.order > m ? i.order : m) + 1;
+
+  String folderFor(ChoiceKind kind, {String? playlist}) {
+    final base = settings.dirFor(kind) ?? settings.dir ?? usualDir;
+    return playlist == null || !settings.listFolders
+        ? base
+        : p.join(base, engine.safeStem(playlist));
   }
 
+  /// Already on the list or downloaded before.
+  bool isKnown(String url, ChoiceKind kind) =>
+      history.has(url, kind) ||
+      items.any(
+        (i) =>
+            i.state != ItemState.failed &&
+            (i.kind == ChoiceKind.audio) == (kind == ChoiceKind.audio) &&
+            sameLink(i.sourceUrl) == sameLink(url),
+      );
+
   /// Start downloading `choice` from `result`.
-  DownloadItem add(LinkResult result, Choice choice) {
+  DownloadItem add(
+    LinkResult result,
+    Choice choice, {
+    Recipe? recipe,
+    String? name,
+    String? dir,
+  }) {
+    final r = recipe ?? settings.recipe;
+    final named =
+        choice.kind == ChoiceKind.file ||
+        choice.kind == ChoiceKind.image ||
+        choice.kind == ChoiceKind.page;
     final item = DownloadItem(
       id: _newId(),
-      title: _stemFor(result, choice),
+      title: named
+          ? choice.name ?? choice.label
+          : result.title ?? hostLabel(result.url),
       sourceUrl: result.url,
       kind: choice.kind,
       label: choice.label,
       detail: choice.detail,
-      dir: downloadDir,
+      dir: dir ?? folderFor(choice.kind),
       choiceKey: choice.key,
-      plan: choice.plan,
+      plan: withExtras(choice, result, r),
       thumbnail: choice.kind == ChoiceKind.image
           ? choice.url
           : result.thumbnail,
-      site: result.site,
+      about: const About().fill(result),
+      recipe: r,
+      name: name,
       total: choice.size ?? 0,
+      order: _last(),
     );
     items.insert(0, item);
-    notifyListeners();
-    _start(item);
-    _save();
+    _changed();
+    _pump();
     return item;
   }
 
-  /// Queue every entry of a playlist; each is resolved just before it starts.
-  void addPlaylist(LinkResult list, {required bool audioOnly}) {
+  /// Queue links that are looked at one by one when their turn comes.
+  /// Returns how many were added; known ones are left out if asked.
+  int addLinks(
+    List<PlaylistEntry> entries, {
+    ChoiceKind? kind,
+    String? key,
+    Recipe? recipe,
+    String? playlist,
+    String? site,
+    bool skipKnown = false,
+
+    /// Position in the whole list for each entry, for numbered names.
+    List<int>? numbers,
+    int? count,
+  }) {
+    final k = kind ?? settings.defaultKind;
+    final c = key ?? settings.defaultKey;
+    var order = _last();
     final added = <DownloadItem>[];
-    for (final e in list.entries) {
-      final item = DownloadItem(
-        id: _newId(),
-        title: e.title,
-        sourceUrl: e.url,
-        kind: audioOnly ? ChoiceKind.audio : ChoiceKind.video,
-        label: audioOnly ? 'Best audio' : '1080p',
-        detail: '',
-        dir: downloadDir,
-        thumbnail: e.thumbnail,
-        site: list.site,
-        state: ItemState.preparing,
-        choiceKey: audioOnly ? 'a:best' : 'v:1080',
+    for (var n = 0; n < entries.length; n++) {
+      final e = entries[n];
+      if (skipKnown && isKnown(e.url, k)) continue;
+      added.add(
+        DownloadItem(
+          id: _newId(),
+          title: e.title.isEmpty ? hostLabel(e.url) : e.title,
+          sourceUrl: e.url,
+          kind: k,
+          label: labelForKey(c),
+          dir: folderFor(k, playlist: playlist),
+          thumbnail: e.thumbnail,
+          about: About(
+            site: site,
+            uploader: e.uploader,
+            duration: e.duration,
+            playlist: playlist,
+            number: numbers?[n],
+            count: count,
+          ),
+          recipe: recipe ?? settings.recipe,
+          choiceKey: c,
+          order: order++,
+        ),
       );
-      added.add(item);
     }
-    items.insertAll(0, added);
-    notifyListeners();
-    _save();
-    _prepareQueue(added);
+    items.insertAll(0, added.reversed);
+    _changed();
+    _pump();
+    return added.length;
   }
 
-  Future<void> _prepareQueue(List<DownloadItem> queue) async {
-    // Two at a time keeps the extractor responsive for new links.
-    var index = 0;
-    Future<void> worker() async {
-      while (index < queue.length) {
-        final item = queue[index++];
-        if (byId(item.id) == null) continue;
-        await _prepare(item);
+  /// Convert, cut or take the sound out of files already here.
+  void convert(List<String> paths, ChoiceKind kind, Recipe recipe) {
+    var order = _last();
+    for (final path in paths) {
+      final title = p.basenameWithoutExtension(path);
+      items.insert(
+        0,
+        DownloadItem(
+          id: _newId(),
+          title: title,
+          sourceUrl: '',
+          kind: kind,
+          label: kind == ChoiceKind.audio
+              ? recipe.sound.label
+              : recipe.box.name.toUpperCase(),
+          dir: folderFor(kind),
+          plan: LocalPlan(path: path, ext: p.extension(path)),
+          recipe: recipe,
+          name: title,
+          order: order++,
+        ),
+      );
+    }
+    _changed();
+    _pump();
+  }
+
+  // ---- the queue ----------------------------------------------------------
+
+  void setNetwork({required bool online, required bool metered}) {
+    final back = online && !_online;
+    _online = online;
+    _metered = metered;
+    if (back) {
+      for (final i in items) {
+        i
+          .._notBefore = null
+          .._tries = 0;
       }
     }
-
-    await Future.wait([worker(), worker()]);
+    _pump();
+    notifyListeners();
   }
 
-  Choice? _pick(LinkResult r, String? key, ChoiceKind kind) {
-    final all = r.allChoices.toList();
-    final exact = all.where((c) => c.key == key).toList();
-    if (exact.isNotEmpty) return exact.first;
-    if (kind == ChoiceKind.audio) {
-      return r.audio.isNotEmpty ? r.audio.first : null;
+  Hold? get hold {
+    if (settings.queuePaused) return Hold.paused;
+    if (!_online) return Hold.offline;
+    if (settings.wifiOnly && _metered) return Hold.wifi;
+    if (!settings.inSchedule(DateTime.now())) return Hold.schedule;
+    return null;
+  }
+
+  bool _held(DownloadItem i) =>
+      i.plan is! LocalPlan && (i.force ? !_online : hold != null);
+
+  /// Starts what may run and holds back what may not.
+  void _pump() {
+    final now = DateTime.now();
+    for (final i in items) {
+      final fetching =
+          i.state == ItemState.running || i.state == ItemState.preparing;
+      if (fetching && _held(i)) {
+        _halt(i);
+        i.state = ItemState.queued;
+      }
     }
-    // Closest video quality at or below what was asked, else the best there is.
-    final want = int.tryParse((key ?? '').split(':').last) ?? 1080;
-    final under = r.video.where((c) => (c.height ?? 0) <= want).toList();
-    if (under.isNotEmpty) return under.first;
-    return r.video.isNotEmpty ? r.video.last : null;
+    var busy = items.where((i) => i.isWorking).length;
+    final waiting = items.where((i) => i.state == ItemState.queued).toList()
+      ..sort((a, b) {
+        if (a.force != b.force) return a.force ? -1 : 1;
+        return a.order.compareTo(b.order);
+      });
+    for (final i in waiting) {
+      if (!i.force && busy >= settings.atOnce) break;
+      if (_held(i) || _stopping.contains(i.id)) continue;
+      final at = i._notBefore;
+      if (at != null && at.isAfter(now)) {
+        Timer(at.difference(now) + const Duration(milliseconds: 50), _pump);
+        continue;
+      }
+      busy++;
+      unawaited(_launch(i));
+    }
+    _changed();
   }
 
-  Future<bool> _prepare(DownloadItem item) async {
+  void _configure() =>
+      engine.configure(speedLimit: settings.speedLimit, proxy: settings.proxy);
+
+  void _onSettings() {
+    _configure();
+    _pump();
+  }
+
+  /// Stop the work without saying what state comes next.
+  void _halt(DownloadItem i) {
+    i
+      .._run += 1
+      ..speed = 0;
+    i._stopper?.stop();
+    i._stopper = null;
+    for (final id in [i.id, _sideId(i)]) {
+      if (_inEngine.contains(id) && _stopping.add(id)) engine.pause(id);
+    }
+    if (i.plan is YtdlpPlan) _stopFetch(i.id);
+  }
+
+  static String _sideId(DownloadItem i) => '${i.id}-x';
+
+  Future<void> _launch(DownloadItem i) async {
+    final run = ++i._run;
+    bool gone() => i._run != run;
+    i
+      ..state = ItemState.preparing
+      ..errorKind = null
+      ..errorText = null
+      .._notBefore = null;
+    _changed();
     try {
-      final r = await resolver.resolve(item.sourceUrl);
-      final c = _pick(r, item.choiceKey, item.kind);
-      if (c == null) throw StateError('nothing to download');
-      item.plan = c.plan;
-      item.choiceKey = c.key;
-      item.thumbnail ??= r.thumbnail;
-      if (item.title.isEmpty && r.title != null) item.title = r.title!;
-      if (c.size != null) item.total = c.size!;
-      if (byId(item.id) == null) return false;
-      _start(item);
+      if (i.plan == null) {
+        final r = await resolver.resolve(i.sourceUrl);
+        if (gone()) return;
+        if (!_take(i, r)) return;
+      }
+      await Directory(i.dir).create(recursive: true);
+      if (gone()) return;
+      _checkSpace(i);
+      switch (i.plan!) {
+        case final EnginePlan plan:
+          i.state = ItemState.running;
+          _inEngine.add(i.id);
+          engine.start(
+            id: i.id,
+            dir: i.dir,
+            stem: engine.safeStem(stemFor(i)),
+            ext: plan.ext,
+            parts: plan.parts,
+            keepParts: i.isMedia,
+            connections: settings.connections,
+            speedLimit: i.speedLimit,
+          );
+          _changed();
+        case final YtdlpPlan plan:
+          await _runExtractor(i, plan, gone);
+        case final LocalPlan plan:
+          if (!File(plan.path).existsSync()) {
+            throw const _Failed('missing', 'The file is no longer there');
+          }
+          await _finish(i, [Piece(plan.path, PartRole.main)], gone);
+        case final PagePlan plan:
+          i.state = ItemState.running;
+          _changed();
+          final (path, missed) = await engine.savePage(
+            plan.url,
+            i.dir,
+            stemFor(i),
+          );
+          if (gone()) return;
+          _complete(i, [path]);
+          if (missed > 0) i.detail = '$missed pictures could not be saved';
+      }
+    } catch (e) {
+      if (!gone()) _fail(i, e);
+    }
+  }
+
+  void _checkSpace(DownloadItem i) {
+    if (i.total <= 0) return;
+    // Parts and the finished file exist side by side for a moment.
+    final need = (i.total - i.done) + (i.isMedia ? i.total : 0);
+    final free = engine.freeSpace(i.dir);
+    if (free != null && free < need + (50 << 20)) {
+      throw _Failed('disk', '$need bytes needed, $free free in ${i.dir}');
+    }
+  }
+
+  /// Fill in an item from what its link turned out to be. False when the item
+  /// itself is gone, because the link was a whole list.
+  bool _take(DownloadItem i, LinkResult r) {
+    if (r.kind == LinkKind.playlist && r.entries.isNotEmpty) {
+      items.remove(i);
+      addLinks(
+        r.entries,
+        kind: i.kind,
+        key: i.choiceKey,
+        recipe: i.recipe,
+        playlist: r.title,
+        site: r.site,
+        numbers: [for (var n = 1; n <= r.entries.length; n++) n],
+        count: r.entries.length,
+      );
+      return false;
+    }
+    final c =
+        choiceByKey(r, i.choiceKey, i.kind) ??
+        (r.kind == LinkKind.file ? r.files.firstOrNull : null) ??
+        r.video.firstOrNull ??
+        r.audio.firstOrNull;
+    if (c == null) {
+      throw _Failed(r.issue?.name ?? 'nothingFound', r.detail ?? '');
+    }
+    final fresh = i.label.isEmpty || i.detail.isEmpty;
+    i
+      ..kind = c.kind
+      ..choiceKey = c.kind == ChoiceKind.file ? 'file' : i.choiceKey ?? c.key
+      ..plan = withExtras(c, r, i.recipe)
+      ..thumbnail ??= r.thumbnail
+      ..about = i.about.fill(r);
+    if (fresh) {
+      i
+        ..label = c.label
+        ..detail = c.detail;
+    }
+    if (r.title != null) i.title = c.name ?? r.title!;
+    if (c.size != null) i.total = c.size!;
+    return true;
+  }
+
+  Future<void> _runExtractor(
+    DownloadItem i,
+    YtdlpPlan plan,
+    bool Function() gone,
+  ) async {
+    i.state = ItemState.running;
+    _changed();
+    final dir = Directory(p.join(workDir, i.id))..createSync(recursive: true);
+    final side = _fetchExtras(i, plan.extras);
+    final paths = await _fetch(
+      jobId: i.id,
+      url: plan.pageUrl,
+      formats: plan.formats,
+      dir: dir.path,
+      connections: settings.connections,
+      speedLimit: i.speedLimit > 0 ? i.speedLimit : settings.speedLimit,
+      onProgress: (done, total, speed) {
+        if (gone()) return;
+        i
+          ..done = done
+          ..total = total > 0 ? total : i.total
+          ..speed = speed;
+        notifyListeners();
+      },
+    );
+    final extras = await side;
+    if (gone()) return;
+    await _finish(i, [
+      for (var n = 0; n < paths.length; n++)
+        Piece(
+          paths[n],
+          paths.length == 1
+              ? PartRole.main
+              : n == 0
+              ? PartRole.video
+              : PartRole.audio,
+        ),
+      ...extras,
+    ], gone);
+  }
+
+  Future<List<Piece>> _fetchExtras(DownloadItem i, List<PartData> parts) async {
+    if (parts.isEmpty) return const [];
+    final id = _sideId(i);
+    final done = _side[id] = Completer<String?>();
+    _inEngine.add(id);
+    engine.start(
+      id: id,
+      dir: i.dir,
+      stem: 'extras',
+      ext: 'bin',
+      parts: parts,
+      keepParts: true,
+      connections: 1,
+      speedLimit: 0,
+    );
+    final dir = await done.future.timeout(
+      const Duration(minutes: 1),
+      onTimeout: () => null,
+    );
+    _side.remove(id);
+    return dir == null ? const [] : _pieces(dir, parts);
+  }
+
+  List<Piece> _pieces(String dir, List<PartData> parts) => [
+    for (var n = 0; n < parts.length; n++)
+      if (!parts[n].optional || File(p.join(dir, 'part$n')).existsSync())
+        Piece(p.join(dir, 'part$n'), parts[n].role, lang: parts[n].lang),
+  ];
+
+  void _onEvent(JobEvent e) {
+    final ended = switch (e.state) {
+      JobState.done ||
+      JobState.paused ||
+      JobState.failed ||
+      JobState.cancelled => true,
+      _ => false,
+    };
+    if (ended) {
+      _inEngine.remove(e.id);
+      if (_stopping.remove(e.id)) scheduleMicrotask(_pump);
+    }
+    final side = _side[e.id];
+    if (side != null) {
+      if (ended && !side.isCompleted) side.complete(e.path);
+      return;
+    }
+    final i = byId(e.id);
+    if (i == null || i.state != ItemState.running) return;
+    switch (e.state) {
+      case JobState.running:
+        i
+          ..done = e.done.toInt()
+          ..total = e.total > BigInt.zero ? e.total.toInt() : i.total
+          ..speed = e.speed.toDouble();
+        // Real progress earns a fresh set of tries.
+        if (i.done > i._mark + (1 << 20)) {
+          i
+            .._mark = i.done
+            .._tries = 0;
+        }
+        _changed(save: false);
+      case JobState.done:
+        final plan = i.plan;
+        if (!i.isMedia || plan is! EnginePlan) {
+          _complete(i, [e.path!]);
+          return;
+        }
+        i.done = i.total = e.done.toInt();
+        final run = i._run;
+        _finish(
+          i,
+          _pieces(e.path!, plan.parts),
+          () => i._run != run,
+        ).catchError((Object x) {
+          if (i._run == run) _fail(i, x);
+        });
+      case JobState.failed:
+        _fail(i, _Failed(e.errorKind ?? 'network', e.error ?? ''));
+      case JobState.paused || JobState.cancelled:
+        i.state = ItemState.paused;
+        _changed();
+      case JobState.queued || JobState.merging:
+        break;
+    }
+  }
+
+  // ---- finishing ----------------------------------------------------------
+
+  String stemFor(DownloadItem i) {
+    if (i.name != null) return i.name!;
+    if (!i.isMedia) return i.title;
+    final a = i.about;
+    final base = fillName(
+      a.playlist != null && a.number != null
+          ? settings.listFileName
+          : settings.fileName,
+      NameParts(
+        title: i.title,
+        uploader: a.uploader == null ? null : cleanUploader(a.uploader!),
+        artist: a.artist,
+        site: a.site,
+        date: a.date,
+        quality: i.label,
+        playlist: a.playlist,
+        number: a.number,
+        count: a.count,
+        id: a.id,
+      ),
+    );
+    return i.kind == ChoiceKind.videoOnly ? '$base (video only)' : base;
+  }
+
+  Tags _tagsFor(DownloadItem i) {
+    final a = i.about;
+    return Tags(
+      title: a.track ?? i.title,
+      artist:
+          a.artist ?? (a.uploader == null ? null : cleanUploader(a.uploader!)),
+      album: a.album ?? (i.kind == ChoiceKind.audio ? a.playlist : null),
+      date: a.date,
+      source: i.sourceUrl,
+      track: a.playlist == null ? null : a.number,
+      tracks: a.playlist == null ? null : a.count,
+    );
+  }
+
+  Future<void> _finish(
+    DownloadItem i,
+    List<Piece> pieces,
+    bool Function() gone,
+  ) async {
+    i
+      ..state = ItemState.finishing
+      ..speed = 0;
+    _changed();
+    // Next to its final place, so the last step is a quick rename.
+    final work = Directory(p.join(i.dir, '.yfdm-${i.id}'));
+    if (work.existsSync()) work.deleteSync(recursive: true);
+    work.createSync(recursive: true);
+    if (Platform.isAndroid) File(p.join(work.path, '.nomedia')).createSync();
+    final stopper = i._stopper = Stopper();
+    try {
+      final id = i.about.id;
+      final cuts =
+          i.recipe.skipSponsors &&
+              id != null &&
+              i.about.site == 'YouTube' &&
+              i.plan is! LocalPlan
+          ? await sponsorSpans(engine, id, settings.skipKinds)
+          : const <Span>[];
+      List<Finished> made;
+      try {
+        made = await finisher.run(
+          FinishJob(
+            pieces: pieces,
+            recipe: i.recipe,
+            work: work.path,
+            kind: i.kind,
+            tags: i.plan is LocalPlan ? const Tags() : _tagsFor(i),
+            chapters: i.about.chapters,
+            cuts: cuts,
+          ),
+          onProgress: (f) {
+            if (gone()) return;
+            i
+              ..done = (f * 1000).round()
+              ..total = 1000;
+            notifyListeners();
+          },
+          stopper: stopper,
+        );
+      } on ToolError catch (e) {
+        final alone = pieces
+            .where(
+              (x) => x.role != PartRole.subtitle && x.role != PartRole.cover,
+            )
+            .toList();
+        if (e.cancelled || alone.length > 1 || i.plan is LocalPlan) rethrow;
+        // Something ffmpeg doesn't know: the file as the site sent it.
+        final copy = p.join(work.path, 'original');
+        await File(alone.first.path).copy(copy);
+        made = [Finished(copy, null, i.plan!.ext)];
+      }
+      if (gone()) return;
+      final files = <String>[];
+      final stem = stemFor(i);
+      String? folder;
+      for (final f in made) {
+        final name = f.name;
+        final String to;
+        if (name == null) {
+          to = engine.freePath(i.dir, stem, f.ext);
+        } else if (name.startsWith('.')) {
+          final main = files.isEmpty
+              ? stem
+              : p.basenameWithoutExtension(files.first);
+          to = engine.freePath(folder ?? i.dir, '$main$name', f.ext);
+        } else {
+          folder ??= engine.freePath(i.dir, stem, '');
+          Directory(folder).createSync(recursive: true);
+          to = engine.freePath(folder, name, f.ext);
+        }
+        files.add((await File(f.path).rename(to)).path);
+      }
+      _complete(i, files, folder: folder);
+    } finally {
+      i._stopper = null;
+      try {
+        if (work.existsSync()) work.deleteSync(recursive: true);
+      } on FileSystemException {
+        // Something still has it open; it is only leftovers.
+      }
+    }
+  }
+
+  void _complete(DownloadItem i, List<String> files, {String? folder}) {
+    var size = 0;
+    for (final f in files) {
+      try {
+        size += File(f).lengthSync();
+      } on FileSystemException {
+        // Moved away in the meantime.
+      }
+    }
+    i
+      ..state = ItemState.done
+      ..files = files
+      ..path = folder ?? files.first
+      ..done = size
+      ..total = size
+      ..speed = 0
+      ..force = false
+      ..finished = DateTime.now();
+    if (i.plan is! LocalPlan) {
+      history.add(
+        HistoryEntry(
+          url: i.sourceUrl,
+          title: i.title,
+          kind: i.kind,
+          at: i.finished!,
+          site: i.site,
+          thumbnail: i.thumbnail,
+          size: size,
+          key: i.choiceKey,
+        ),
+      );
+    }
+    _clearParts(i);
+    onDone?.call(i);
+    _pump();
+  }
+
+  void _clearParts(DownloadItem i) {
+    engine
+      ..cancel(i.id)
+      ..cancel(_sideId(i));
+    for (final d in [
+      p.join(workDir, i.id),
+      if (i.dir.isNotEmpty) p.join(i.dir, '.yfdm-${i.id}'),
+    ]) {
+      try {
+        Directory(d).deleteSync(recursive: true);
+      } on FileSystemException {
+        // Usually it was never there.
+      }
+    }
+  }
+
+  // ---- failing and trying again -------------------------------------------
+
+  /// Problems that often pass by themselves.
+  static const _passing = {
+    'network', 'timeout', 'offline', 'unreachable', 'http', //
+  };
+
+  void _fail(DownloadItem i, Object error) {
+    final (kind, text) = switch (error) {
+      _Failed(:final kind, :final text) => (kind, text),
+      ExtractorError(:final code, :final message) => (code, message),
+      ToolError(:final message) => ('finish', message),
+      final FileSystemException e => (
+        e.osError?.errorCode == 28 ? 'disk' : 'permission',
+        '$e',
+      ),
+      _ => ('network', '$error'),
+    };
+    i
+      .._run += 1
+      ..speed = 0;
+    if (kind == 'expired' && i._refreshes < 3 && i.sourceUrl.isNotEmpty) {
+      // Media links only live for hours: get fresh ones and carry on.
+      i
+        .._refreshes += 1
+        ..plan = null
+        ..state = ItemState.queued;
+      _pump();
+      return;
+    }
+    final most = kind == 'http' ? 2 : 6;
+    if (_passing.contains(kind) && i._tries < most) {
+      i
+        .._tries += 1
+        .._notBefore = DateTime.now().add(
+          Duration(seconds: 3 * (1 << i._tries)),
+        )
+        ..state = ItemState.queued
+        ..errorKind = kind
+        ..errorText = text;
+      _pump();
+      return;
+    }
+    i
+      ..state = ItemState.failed
+      ..force = false
+      ..errorKind = kind
+      ..errorText = text;
+    onFailed?.call(i);
+    _pump();
+  }
+
+  // ---- what the user can do -----------------------------------------------
+
+  void pause(String id) {
+    final i = byId(id);
+    if (i == null || !i.isActive) return;
+    _halt(i);
+    i
+      ..state = ItemState.paused
+      ..force = false;
+    _pump();
+  }
+
+  /// Carry on, or try again after a failure.
+  void resume(String id, {bool now = false}) {
+    final i = byId(id);
+    if (i == null || i.state == ItemState.done) return;
+    // A look at the link again finds new addresses and new sign-ins.
+    if (i.state == ItemState.failed &&
+        i.sourceUrl.isNotEmpty &&
+        i.errorKind != 'finish' &&
+        i.errorKind != 'disk') {
+      i.plan = null;
+    }
+    i
+      .._tries = 0
+      .._refreshes = 0
+      .._notBefore = null
+      ..force = now || i.force;
+    if (!i.isWorking) i.state = ItemState.queued;
+    _pump();
+  }
+
+  void pauseAll() => settings.queuePaused = true;
+
+  void resumeAll() {
+    for (final i in items) {
+      if (i.state == ItemState.paused) i.state = ItemState.queued;
+    }
+    settings.queuePaused = false;
+    _pump();
+  }
+
+  void retryFailed() {
+    for (final i in items.where((i) => i.state == ItemState.failed).toList()) {
+      resume(i.id);
+    }
+  }
+
+  /// End a live recording and keep what there is.
+  void stopRecording(String id) => engine.finish(id);
+
+  void setItemLimit(String id, int bytesPerSecond) {
+    byId(id)?.speedLimit = bytesPerSecond;
+    engine.setLimit(id, bytesPerSecond);
+    _changed();
+  }
+
+  List<DownloadItem> get queue =>
+      items.where((i) => i.state == ItemState.queued).toList()
+        ..sort((a, b) => a.order.compareTo(b.order));
+
+  /// Put a waiting download at this place among the waiting ones.
+  void moveInQueue(String id, int to) {
+    final q = queue;
+    final from = q.indexWhere((i) => i.id == id);
+    if (from < 0) return;
+    final i = q.removeAt(from);
+    q.insert(to.clamp(0, q.length), i);
+    // Between its new neighbours; numbers go on forever, so no renumbering.
+    final at = q.indexOf(i);
+    final before = at == 0 ? null : q[at - 1].order;
+    final after = at == q.length - 1 ? null : q[at + 1].order;
+    i.order = before == null
+        ? (after ?? 0) - 1
+        : after == null
+        ? before + 1
+        : (before + after) / 2;
+    _changed();
+  }
+
+  /// Stop and forget. Finished files stay unless [files] is set.
+  void remove(Iterable<String> ids, {bool files = false}) {
+    for (final id in ids.toList()) {
+      final i = byId(id);
+      if (i == null) continue;
+      if (i.state != ItemState.done) {
+        i
+          .._run += 1
+          .._stopper?.stop();
+        if (i.plan is YtdlpPlan) _stopFetch(i.id);
+        for (final x in [i.id, _sideId(i)]) {
+          if (_inEngine.contains(x)) _stopping.add(x);
+        }
+        _clearParts(i);
+      } else if (files) {
+        for (final f in i.files) {
+          try {
+            File(f).deleteSync();
+          } on FileSystemException {
+            // Already gone.
+          }
+        }
+        final dir = i.path;
+        if (dir != null &&
+            i.files.length > 1 &&
+            FileSystemEntity.isDirectorySync(dir)) {
+          try {
+            // Only when empty: other files in it are not ours.
+            Directory(dir).deleteSync();
+          } on FileSystemException {
+            // Not empty.
+          }
+        }
+      }
+      items.remove(i);
+    }
+    _pump();
+  }
+
+  /// Give a finished file another name. Returns false when that fails.
+  bool rename(String id, String name) {
+    final i = byId(id);
+    final stem = engine.safeStem(name);
+    if (i == null || name.trim().isEmpty) return false;
+    if (i.state != ItemState.done) {
+      i.name = stem;
+      _changed();
       return true;
-    } catch (_) {
-      item.state = ItemState.failed;
-      item.errorKind = 'resolve';
-      notifyListeners();
-      _save();
+    }
+    try {
+      final old = i.path!;
+      final dir = p.dirname(old);
+      if (FileSystemEntity.isDirectorySync(old)) {
+        final to = Directory(old)
+            .renameSync(engine.freePath(dir, stem, ''))
+            .path;
+        i.files = [
+          for (final f in i.files) p.join(to, p.relative(f, from: old)),
+        ];
+        i.path = to;
+      } else {
+        final was = p.basenameWithoutExtension(old);
+        final files = <String>[];
+        for (final f in i.files) {
+          final rest = p.basename(f).startsWith(was)
+              ? p.basename(f).substring(was.length)
+              : p.extension(f);
+          final to = engine.freePath(
+            dir,
+            '$stem${p.withoutExtension(rest) == rest ? '' : p.withoutExtension(rest)}',
+            p.extension(f),
+          );
+          files.add(File(f).renameSync(to).path);
+        }
+        i
+          ..files = files
+          ..path = files.first;
+      }
+      i
+        ..title = name.trim()
+        ..name = stem;
+      _changed();
+      return true;
+    } on FileSystemException {
       return false;
     }
   }
 
-  Future<void> _refreshAndRestart(DownloadItem item) async {
-    item.state = ItemState.preparing;
-    notifyListeners();
-    await _prepare(item);
-  }
-
-  void _start(DownloadItem item) {
-    final plan = item.plan;
-    if (plan == null) {
-      _prepare(item);
-      return;
-    }
-    item.state = ItemState.queued;
-    item.errorKind = null;
-    switch (plan) {
-      case EnginePlan():
-        Directory(item.dir).createSync(recursive: true);
-        rust.jobStart(
-          spec: rt.JobSpec(
-            id: item.id,
-            dir: item.dir,
-            stem: item.title,
-            ext: plan.ext,
-            mux: plan.mux,
-            parts: plan.parts
-                .map(
-                  (x) => rt.PartSpec(
-                    kind: switch (x.kind) {
-                      PartKindData.http => rt.PartKind.http,
-                      PartKindData.hls => rt.PartKind.hls,
-                      PartKindData.segments => rt.PartKind.segments,
-                    },
-                    url: x.url,
-                    headers: x.headers.entries
-                        .map((e) => (e.key, e.value))
-                        .toList(),
-                    sizeHint: x.sizeHint == null
-                        ? null
-                        : BigInt.from(x.sizeHint!),
-                    ext: x.ext,
-                    initUrl: x.initUrl,
-                    segmentUrls: x.segmentUrls,
-                  ),
-                )
-                .toList(),
-          ),
-        );
-      case YtdlpPlan():
-        _runExtractorJob(item, plan);
-    }
-    notifyListeners();
-  }
-
-  Future<void> _runExtractorJob(DownloadItem item, YtdlpPlan plan) async {
-    item.state = ItemState.running;
-    notifyListeners();
-    try {
-      final path = await Extractor.instance.download(
-        jobId: item.id,
-        url: plan.pageUrl,
-        format: plan.format,
-        dir: item.dir,
-        stem: rust.safeFileStem(name: item.title),
-        audioFormat: plan.audioFormat,
-        onProgress: (done, total, speed) {
-          item
-            ..done = done
-            ..total = total > 0 ? total : item.total
-            ..speed = speed
-            ..state = ItemState.running;
-          notifyListeners();
-        },
-      );
-      item
-        ..state = ItemState.done
-        ..path = path
-        ..speed = 0;
-      if (File(path).existsSync()) {
-        item.done = item.total = File(path).lengthSync();
-      }
-    } catch (e) {
-      if (item.state != ItemState.paused) {
-        item
-          ..state = ItemState.failed
-          ..errorKind = e is ExtractorError ? e.code : 'network';
+  /// Move finished files to another folder. Returns how many could not go.
+  Future<int> move(Iterable<String> ids, String dir) async {
+    var failed = 0;
+    for (final id in ids.toList()) {
+      final i = byId(id);
+      if (i == null || i.state != ItemState.done || i.path == null) continue;
+      try {
+        var target = dir;
+        final folder = FileSystemEntity.isDirectorySync(i.path!);
+        if (folder) {
+          target = engine.freePath(dir, p.basename(i.path!), '');
+          Directory(target).createSync(recursive: true);
+        }
+        final files = <String>[];
+        for (final f in i.files) {
+          final to = engine.freePath(
+            target,
+            p.basenameWithoutExtension(f),
+            p.extension(f),
+          );
+          try {
+            await File(f).rename(to);
+          } on FileSystemException {
+            // Another drive: copy, and only then delete.
+            await File(f).copy(to);
+            await File(f).delete();
+          }
+          files.add(to);
+        }
+        if (folder) {
+          try {
+            Directory(i.path!).deleteSync();
+          } on FileSystemException {
+            // Other files are in it.
+          }
+        }
+        i
+          ..files = files
+          ..path = folder ? target : files.first
+          ..dir = dir;
+      } on FileSystemException {
+        failed++;
       }
     }
-    notifyListeners();
-    _save();
+    _changed();
+    return failed;
   }
 
-  void pause(String id) {
-    final item = byId(id);
-    if (item == null) return;
-    if (item.plan is YtdlpPlan) {
-      item.state = ItemState.paused;
-      Extractor.instance.cancelDownload(id);
-      notifyListeners();
-    } else {
-      rust.jobPause(id: id);
-    }
-  }
-
-  void resume(String id) {
-    final item = byId(id);
-    if (item == null) return;
-    _start(item);
-  }
-
-  void retry(String id) {
-    final item = byId(id);
-    if (item == null) return;
-    if (item.errorKind == 'expired' ||
-        item.errorKind == 'resolve' ||
-        item.plan == null) {
-      item.note = null;
-      _refreshAndRestart(item);
-    } else {
-      _start(item);
-    }
-  }
-
-  /// Stop and forget; partial data is removed. Finished files stay on disk.
-  void remove(String id) {
-    final item = byId(id);
-    if (item == null) return;
-    if (item.state != ItemState.done) {
-      if (item.plan is YtdlpPlan) {
-        Extractor.instance.cancelDownload(id);
-      } else {
-        rust.jobCancel(id: id);
-      }
-    }
-    items.remove(item);
-    notifyListeners();
-    _save();
-  }
-
-  void clearFinished() {
-    items.removeWhere((i) => i.state == ItemState.done);
-    notifyListeners();
-    _save();
-  }
+  // ---- numbers for the screens --------------------------------------------
 
   int get activeCount => items.where((i) => i.isActive).length;
 
   /// Combined speed of everything running.
-  double get totalSpeed =>
-      items.fold(0, (s, i) => s + (i.state == ItemState.running ? i.speed : 0));
+  double get totalSpeed => items.fold(0, (s, i) => s + i.speed);
 
   bool fileExists(DownloadItem i) =>
-      i.path != null && File(i.path!).existsSync();
+      i.path != null &&
+      FileSystemEntity.typeSync(i.path!) != FileSystemEntityType.notFound;
 
-  String displayName(DownloadItem i) =>
-      i.path == null ? i.title : p.basename(i.path!);
+  int get libraryBytes =>
+      items.fold(0, (s, i) => s + (i.state == ItemState.done ? i.done : 0));
+}
+
+class _Failed implements Exception {
+  const _Failed(this.kind, this.text);
+  final String kind;
+  final String text;
+}
+
+/// "1080p" or "Best audio" for a stored key.
+String labelForKey(String key) {
+  final bits = key.split(':');
+  if (bits.first == 'a') return 'Best audio';
+  final h = int.tryParse(bits.length > 1 ? bits[1] : '') ?? 0;
+  return h == 0 || h > 10000 ? 'Best quality' : qualityLabel(h);
+}
+
+/// The plan of [c] with the subtitles and cover the recipe asks for.
+Plan withExtras(Choice c, LinkResult r, Recipe recipe) {
+  final media =
+      c.kind == ChoiceKind.video ||
+      c.kind == ChoiceKind.videoOnly ||
+      c.kind == ChoiceKind.audio;
+  if (!media) return c.plan;
+  final extras = [
+    for (final s in pickSubtitles(r.subtitles, recipe.subtitles))
+      PartData(
+        kind: PartKindData.http,
+        url: s.url,
+        ext: s.ext,
+        role: PartRole.subtitle,
+        lang: s.lang,
+      ),
+    if (recipe.cover && r.thumbnail != null)
+      PartData(
+        kind: PartKindData.http,
+        url: r.thumbnail!,
+        ext: 'img',
+        role: PartRole.cover,
+      ),
+  ];
+  if (extras.isEmpty) return c.plan;
+  return switch (c.plan) {
+    final EnginePlan e => EnginePlan(
+      parts: [...e.parts, ...extras],
+      ext: e.ext,
+      mux: e.mux,
+    ),
+    final YtdlpPlan y => YtdlpPlan(
+      pageUrl: y.pageUrl,
+      formats: y.formats,
+      ext: y.ext,
+      extras: extras,
+    ),
+    final other => other,
+  };
+}
+
+/// Subtitles for the wanted languages. A plain code takes the ones a person
+/// wrote and falls back to nothing; `~en` also accepts automatic ones.
+List<Subtitle> pickSubtitles(List<Subtitle> all, List<String> wanted) {
+  final out = <Subtitle>[];
+  for (final w in wanted) {
+    final auto = w.startsWith('~');
+    final lang = auto ? w.substring(1) : w;
+    bool same(Subtitle s) =>
+        s.lang == lang || s.lang.split('-').first == lang.split('-').first;
+    final exact = all.where((s) => s.lang == lang && !s.auto);
+    final near = all.where((s) => same(s) && !s.auto);
+    final made = auto
+        ? all.where((s) => same(s) && s.auto)
+        : const <Subtitle>[];
+    final s = exact.firstOrNull ?? near.firstOrNull ?? made.firstOrNull;
+    if (s != null && !out.contains(s)) out.add(s);
+  }
+  return out;
 }
