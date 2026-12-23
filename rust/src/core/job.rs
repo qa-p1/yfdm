@@ -2,7 +2,7 @@
 
 use super::names::{sanitize_stem, unique_path};
 use super::net::NetError;
-use super::progress::Ctl;
+use super::progress::{Ctl, Limiter};
 use super::{http_dl, mp4mux, segments};
 use crate::api::types::{JobEvent, JobSpec, JobState, PartKind, PartSpec};
 use anyhow::{anyhow, Result};
@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
 pub type Sink = Arc<dyn Fn(JobEvent) + Send + Sync>;
@@ -23,6 +22,8 @@ const STOP_CANCEL: u8 = 2;
 struct Handle {
     cancel: CancellationToken,
     stop: Arc<AtomicU8>,
+    finish: CancellationToken,
+    limit: Arc<Limiter>,
 }
 
 pub struct Engine {
@@ -30,14 +31,14 @@ pub struct Engine {
     rt: tokio::runtime::Runtime,
     jobs: Mutex<HashMap<String, Handle>>,
     sink: Mutex<Option<Sink>>,
-    slots: Arc<Semaphore>,
+    limit: Arc<Limiter>,
 }
 
 impl Engine {
     pub fn new(data_dir: PathBuf) -> Result<Arc<Self>> {
         std::fs::create_dir_all(data_dir.join("jobs"))?;
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().thread_name("yfdm").build()?;
-        Ok(Arc::new(Self { data_dir, rt, jobs: Mutex::default(), sink: Mutex::default(), slots: Arc::new(Semaphore::new(3)) }))
+        Ok(Arc::new(Self { data_dir, rt, jobs: Mutex::default(), sink: Mutex::default(), limit: Arc::default() }))
     }
 
     pub fn runtime(&self) -> &tokio::runtime::Runtime {
@@ -59,6 +60,25 @@ impl Engine {
         self.data_dir.join("jobs").join(safe)
     }
 
+    pub fn configure(&self, speed_limit: u64, proxy: Option<&str>) -> Result<()> {
+        self.limit.set(speed_limit);
+        super::net::set_proxy(proxy.filter(|p| !p.is_empty()))?;
+        Ok(())
+    }
+
+    pub fn set_job_limit(&self, id: &str, speed_limit: u64) {
+        if let Some(h) = self.jobs.lock().unwrap().get(id) {
+            h.limit.set(speed_limit);
+        }
+    }
+
+    pub fn finish(&self, id: &str) {
+        if let Some(h) = self.jobs.lock().unwrap().get(id) {
+            h.finish.cancel();
+        }
+    }
+
+    /// Runs at once: the app decides how many jobs run and in which order.
     pub fn start(self: &Arc<Self>, spec: JobSpec) {
         let mut jobs = self.jobs.lock().unwrap();
         if jobs.contains_key(&spec.id) {
@@ -66,25 +86,25 @@ impl Engine {
         }
         let cancel = CancellationToken::new();
         let stop = Arc::new(AtomicU8::new(STOP_NONE));
-        jobs.insert(spec.id.clone(), Handle { cancel: cancel.clone(), stop: stop.clone() });
+        let finish = CancellationToken::new();
+        let limit = Arc::new(Limiter::default());
+        limit.set(spec.speed_limit);
+        jobs.insert(spec.id.clone(), Handle { cancel: cancel.clone(), stop: stop.clone(), finish: finish.clone(), limit: limit.clone() });
         drop(jobs);
         let me = self.clone();
         self.emit(event(&spec.id, JobState::Queued, 0, 0, 0));
         self.rt.spawn(async move {
             let id = spec.id.clone();
-            let permit = tokio::select! {
-                p = me.slots.clone().acquire_owned() => p.ok(),
-                _ = cancel.cancelled() => None,
-            };
-            let outcome = match permit {
-                Some(_permit) => me.run(&spec, &cancel).await,
-                None => Err(anyhow!(NetError::Stopped)),
-            };
+            let outcome = me.run(&spec, &cancel, &finish, &limit).await;
             me.jobs.lock().unwrap().remove(&id);
             match outcome {
                 Ok((path, note)) => {
-                    let _ = std::fs::remove_dir_all(me.work_dir(&id));
-                    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                    let size = if spec.keep_parts {
+                        folder_size(&path)
+                    } else {
+                        let _ = std::fs::remove_dir_all(me.work_dir(&id));
+                        std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0)
+                    };
                     let mut e = event(&id, JobState::Done, size, size, 0);
                     e.path = Some(path.display().to_string());
                     e.note = note;
@@ -128,13 +148,25 @@ impl Engine {
         }
     }
 
-    async fn run(self: &Arc<Self>, spec: &JobSpec, cancel: &CancellationToken) -> Result<(PathBuf, Option<String>)> {
+    async fn run(
+        self: &Arc<Self>,
+        spec: &JobSpec,
+        cancel: &CancellationToken,
+        finish: &CancellationToken,
+        limit: &Arc<Limiter>,
+    ) -> Result<(PathBuf, Option<String>)> {
         let work = self.work_dir(&spec.id);
         std::fs::create_dir_all(&work)?;
         let ctls: Vec<Ctl> = spec
             .parts
             .iter()
-            .map(|_| Ctl { cancel: cancel.child_token(), counter: Default::default() })
+            .map(|_| Ctl {
+                cancel: cancel.child_token(),
+                counter: Default::default(),
+                limits: vec![self.limit.clone(), limit.clone()],
+                connections: spec.connections.clamp(1, 16) as usize,
+                finish: finish.clone(),
+            })
             .collect();
 
         let reporter = {
@@ -193,6 +225,9 @@ impl Engine {
             return Err(anyhow!(NetError::Stopped));
         }
 
+        if spec.keep_parts {
+            return Ok((work, None));
+        }
         let (done, total) = sum(&ctls);
         self.emit(event(&spec.id, JobState::Merging, done, total, 0));
         let spec2 = spec.clone();
@@ -215,6 +250,7 @@ pub fn error_kind(e: &anyhow::Error) -> &'static str {
             NetError::Expired(_) => "expired",
             NetError::Status(_) => "http",
             NetError::Stopped => "stopped",
+            NetError::Changed => "network",
         };
     }
     if e.downcast_ref::<mp4mux::NotFragmented>().is_some() {
@@ -240,16 +276,41 @@ pub fn error_kind(e: &anyhow::Error) -> &'static str {
     "network"
 }
 
+fn folder_size(dir: &Path) -> u64 {
+    let Ok(list) = std::fs::read_dir(dir) else { return 0 };
+    list.flatten().filter(|e| e.path().extension().is_none()).filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum()
+}
+
+/// Fetch one part, unless an earlier run already finished it.
 async fn run_part(part: PartSpec, dest: PathBuf, ctl: Ctl) -> Result<()> {
-    match part.kind {
-        PartKind::Http => http_dl::download(&part.url, &part.headers, &dest, part.size_hint, &ctl).await,
-        PartKind::Hls => {
-            let plan = segments::load_plan(&part.url, &part.headers).await?;
-            segments::download(&plan, &part.headers, &dest, &ctl).await
+    let ok = dest.with_extension("ok");
+    let len = || std::fs::metadata(&dest).map(|m| m.len()).ok();
+    if let Some(n) = len().filter(|n| std::fs::read_to_string(&ok).is_ok_and(|s| s == n.to_string())) {
+        ctl.counter.set_total(n);
+        ctl.counter.set_done(n);
+        return Ok(());
+    }
+    match fetch_part(&part, &dest, &ctl).await {
+        Ok(()) => {
+            std::fs::write(&ok, len().unwrap_or(0).to_string())?;
+            Ok(())
         }
+        Err(e) if part.optional && !matches!(e.downcast_ref::<NetError>(), Some(NetError::Stopped)) => {
+            let _ = std::fs::remove_file(&dest);
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+async fn fetch_part(part: &PartSpec, dest: &Path, ctl: &Ctl) -> Result<()> {
+    match part.kind {
+        PartKind::Http => http_dl::download(&part.url, &part.headers, dest, part.size_hint, ctl).await,
+        // Records while the stream is live, downloads normally when it is not.
+        PartKind::Hls => segments::record(&part.url, &part.headers, dest, ctl).await,
         PartKind::Segments => {
             let plan = segments::plan_from_urls(part.init_url.clone(), part.segment_urls.clone());
-            segments::download(&plan, &part.headers, &dest, &ctl).await
+            segments::download(&plan, &part.headers, dest, ctl).await
         }
     }
 }
@@ -338,6 +399,8 @@ mod tests {
             ext: ext.into(),
             init_url: None,
             segment_urls: vec![],
+            optional: false,
+            live: false,
         };
         engine.start(JobSpec {
             id: "j1".into(),
@@ -346,6 +409,9 @@ mod tests {
             ext: "mp4".into(),
             parts: vec![part("/v", "mp4"), part("/a", "m4a")],
             mux: true,
+            keep_parts: false,
+            connections: 6,
+            speed_limit: 0,
         });
         let mut last = None;
         while let Ok(e) = rx.recv_timeout(Duration::from_secs(20)) {
@@ -361,5 +427,62 @@ mod tests {
         assert_eq!(path.file_name().unwrap().to_str().unwrap(), "Harbour- at dawn.mp4");
         assert!(mp4mux::is_fragmented(&path));
         assert!(!engine.work_dir("j1").exists());
+    }
+
+    #[test]
+    fn keeps_parts_skips_what_is_optional_and_does_not_fetch_twice() {
+        let engine = Engine::new(tempfile::tempdir().unwrap().into_path()).unwrap();
+        let srv = engine.runtime().block_on(async {
+            let mut r = HashMap::new();
+            r.insert("/v".to_string(), (vec![1u8; 5000], "video/mp4".to_string()));
+            serve_routes(r, Behavior::default()).await
+        });
+        let (tx, rx) = mpsc::channel::<JobEvent>();
+        let tx = Mutex::new(tx);
+        engine.set_sink(Arc::new(move |e| {
+            let _ = tx.lock().unwrap().send(e);
+        }));
+        let part = |u: &str, optional: bool| PartSpec {
+            kind: PartKind::Http,
+            url: srv.url(u),
+            headers: vec![],
+            size_hint: None,
+            ext: "x".into(),
+            init_url: None,
+            segment_urls: vec![],
+            optional,
+            live: false,
+        };
+        let spec = JobSpec {
+            id: "k1".into(),
+            dir: String::new(),
+            stem: String::new(),
+            ext: String::new(),
+            parts: vec![part("/v", false), part("/missing", true)],
+            mux: false,
+            keep_parts: true,
+            connections: 2,
+            speed_limit: 0,
+        };
+        let run = || {
+            engine.start(spec.clone());
+            loop {
+                let e = rx.recv_timeout(Duration::from_secs(20)).unwrap();
+                if matches!(e.state, JobState::Done | JobState::Failed) {
+                    return e;
+                }
+            }
+        };
+        let e = run();
+        assert_eq!(e.state, JobState::Done, "{:?}", e.error);
+        assert_eq!(e.total, 5000);
+        let dir = PathBuf::from(e.path.unwrap());
+        assert_eq!(std::fs::read(dir.join("part0")).unwrap().len(), 5000);
+        assert!(!dir.join("part1").exists());
+        let before = srv.requests();
+        assert_eq!(run().state, JobState::Done);
+        assert_eq!(srv.requests(), before + 1, "only the missing optional part is asked for again");
+        engine.cancel("k1");
+        assert!(!dir.exists());
     }
 }

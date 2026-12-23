@@ -31,14 +31,14 @@ class Extractor {
   Future<void>? _starting;
   String _token = '';
   late String _portFile;
-  bool hasFfmpeg = false;
   bool available = false;
   Map<String, Object?> info = const {};
 
   /// Start the Python service in the background. Safe to call more than once.
-  Future<void> start(String dataDir) => _starting ??= _start(dataDir);
+  Future<void> start(String dataDir, {String version = ''}) =>
+      _starting ??= _start(dataDir, version);
 
-  Future<void> _start(String dataDir) async {
+  Future<void> _start(String dataDir, String version) async {
     final rnd = Random.secure();
     _token = List.generate(24, (_) => rnd.nextInt(16).toRadixString(16)).join();
     final dir = Directory(p.join(dataDir, 'extractor'))
@@ -52,6 +52,7 @@ class Extractor {
         'YFDM_PORT_FILE': _portFile,
         'YFDM_TOKEN': _token,
         'YFDM_DATA_DIR': dir.path,
+        'YFDM_APP_VERSION': version,
         'PYTHONIOENCODING': 'utf-8',
         'PYTHONUNBUFFERED': '1',
       },
@@ -99,7 +100,6 @@ class Extractor {
     }, timeout: const Duration(seconds: 10));
     if (hello is Map) {
       info = hello.cast<String, Object?>();
-      hasFfmpeg = info['ffmpeg'] == true;
     }
     available = true;
   }
@@ -187,26 +187,50 @@ class Extractor {
   /// Sign-in sources used for every request (see SignIns).
   String? cookieFile;
   String? browser;
+  String? proxy;
 
-  Future<Map<String, Object?>> probe(String url) async {
+  /// Newer extractor files, used from the next start on.
+  Future<void> installUpdate(
+    String version,
+    List<String> wheels,
+    String app,
+  ) async {
+    await _connect();
+    await _send({
+      'op': 'install_update',
+      'version': version,
+      'wheels': wheels,
+      'app': app,
+    });
+  }
+
+  /// The yt-dlp version in use, once it runs.
+  Future<String?> version() async {
+    await _connect();
+    return info['ytdlp'] as String?;
+  }
+
+  Future<Map<String, Object?>> probe(String url, {int? limit}) async {
     await _connect();
     final r = await _send({
       'op': 'probe',
       'url': url,
       'cookies': cookieFile,
       'browser': browser,
+      'proxy': proxy,
+      'limit': limit,
     }, timeout: const Duration(seconds: 90));
     return (r as Map).cast<String, Object?>();
   }
 
-  /// Download through the extractor itself (formats the engine can't fetch, or conversions).
-  Future<String> download({
+  /// Fetch formats the engine can't, each into its own file in [dir].
+  Future<List<String>> download({
     required String jobId,
     required String url,
-    required String format,
+    required List<String> formats,
     required String dir,
-    required String stem,
-    String? audioFormat,
+    required int connections,
+    required int speedLimit,
     required void Function(int done, int total, double speed) onProgress,
   }) async {
     await _connect();
@@ -216,20 +240,21 @@ class Extractor {
         'url': url,
         'cookies': cookieFile,
         'browser': browser,
-        'format': format,
+        'proxy': proxy,
+        'formats': formats,
         'dir': dir,
-        'stem': stem,
-        'audio_format': audioFormat,
+        'connections': connections,
+        'speed_limit': speedLimit > 0 ? speedLimit : null,
         'job': jobId,
       },
-      timeout: const Duration(hours: 6),
+      timeout: const Duration(hours: 24),
       onEvent: (e) => onProgress(
         (e['done'] as num?)?.toInt() ?? 0,
         (e['total'] as num?)?.toInt() ?? 0,
         (e['speed'] as num?)?.toDouble() ?? 0,
       ),
     );
-    return '${(r as Map)['path']}';
+    return ((r as Map)['paths'] as List).cast<String>();
   }
 
   Future<void> cancelDownload(String jobId) async {

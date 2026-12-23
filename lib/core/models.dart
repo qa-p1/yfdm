@@ -1,7 +1,12 @@
 /// What a link turned out to be, and what can be downloaded from it.
 library;
 
+import 'options.dart';
+
 enum PartKindData { http, hls, segments }
+
+/// What a part is for when the file is put together.
+enum PartRole { main, video, audio, subtitle, cover }
 
 class PartData {
   const PartData({
@@ -12,6 +17,9 @@ class PartData {
     this.ext = 'bin',
     this.initUrl,
     this.segmentUrls = const [],
+    this.role = PartRole.main,
+    this.lang,
+    this.live = false,
   });
 
   final PartKindData kind;
@@ -21,6 +29,29 @@ class PartData {
   final String ext;
   final String? initUrl;
   final List<String> segmentUrls;
+  final PartRole role;
+
+  /// Language of a subtitle or sound track.
+  final String? lang;
+
+  /// Record until the stream ends or the user stops it.
+  final bool live;
+
+  /// The download goes on without subtitles or a cover.
+  bool get optional => role == PartRole.subtitle || role == PartRole.cover;
+
+  PartData as({PartRole? role, bool? live}) => PartData(
+    kind: kind,
+    url: url,
+    headers: headers,
+    sizeHint: sizeHint,
+    ext: ext,
+    initUrl: initUrl,
+    segmentUrls: segmentUrls,
+    role: role ?? this.role,
+    lang: lang,
+    live: live ?? this.live,
+  );
 
   Map<String, Object?> toJson() => {
     'kind': kind.name,
@@ -30,6 +61,9 @@ class PartData {
     'ext': ext,
     'init': initUrl,
     'segments': segmentUrls,
+    if (role != PartRole.main) 'role': role.name,
+    if (lang != null) 'lang': lang,
+    if (live) 'live': true,
   };
 
   factory PartData.fromJson(Map<String, Object?> j) => PartData(
@@ -40,6 +74,9 @@ class PartData {
     ext: j['ext'] as String? ?? 'bin',
     initUrl: j['init'] as String?,
     segmentUrls: (j['segments'] as List? ?? []).cast<String>(),
+    role: PartRole.values.byName(j['role'] as String? ?? 'main'),
+    lang: j['lang'] as String?,
+    live: j['live'] == true,
   );
 }
 
@@ -57,11 +94,18 @@ sealed class Plan {
       mux: j['mux'] as bool? ?? false,
       ext: j['ext'] as String,
     ),
+    'local' => LocalPlan(path: j['path'] as String, ext: j['ext'] as String),
+    'page' => PagePlan(url: j['page'] as String),
     _ => YtdlpPlan(
       pageUrl: j['page'] as String,
-      format: j['format'] as String,
+      // Lists saved by the first version joined two formats with a plus.
+      formats:
+          (j['formats'] as List?)?.cast<String>() ??
+          '${j['format'] ?? 'best'}'.split('+'),
       ext: j['ext'] as String,
-      audioFormat: j['audio'] as String?,
+      extras: (j['extras'] as List? ?? [])
+          .map((p) => PartData.fromJson((p as Map).cast()))
+          .toList(),
     ),
   };
 }
@@ -83,28 +127,53 @@ class EnginePlan extends Plan {
   };
 }
 
-/// Downloaded through the extractor (for formats only it can fetch or convert).
+/// Fetched by the extractor, for formats only it can fetch. One format is one
+/// file: with two, the first is the picture and the second the sound.
 class YtdlpPlan extends Plan {
   const YtdlpPlan({
     required this.pageUrl,
-    required this.format,
+    required this.formats,
     required this.ext,
-    this.audioFormat,
+    this.extras = const [],
   });
   final String pageUrl;
-  final String format;
-  final String? audioFormat;
+  final List<String> formats;
   @override
   final String ext;
+
+  /// Subtitles and cover, fetched by the engine.
+  final List<PartData> extras;
 
   @override
   Map<String, Object?> toJson() => {
     'type': 'ytdlp',
     'page': pageUrl,
-    'format': format,
+    'formats': formats,
     'ext': ext,
-    'audio': audioFormat,
+    'extras': extras.map((p) => p.toJson()).toList(),
   };
+}
+
+/// A file already on this device, to convert or cut.
+class LocalPlan extends Plan {
+  const LocalPlan({required this.path, required this.ext});
+  final String path;
+  @override
+  final String ext;
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'local', 'path': path, 'ext': ext};
+}
+
+/// A whole page with its styles and images in one HTML file.
+class PagePlan extends Plan {
+  const PagePlan({required this.url});
+  final String url;
+  @override
+  String get ext => 'html';
+
+  @override
+  Map<String, Object?> toJson() => {'type': 'page', 'page': url};
 }
 
 enum ChoiceKind { video, audio, videoOnly, file, image, page }
@@ -155,6 +224,37 @@ class PlaylistEntry {
   final String? uploader;
 }
 
+class Subtitle {
+  const Subtitle({
+    required this.lang,
+    required this.name,
+    required this.ext,
+    required this.url,
+    this.auto = false,
+  });
+  final String lang;
+  final String name;
+  final String ext;
+  final String url;
+
+  /// Written by the site's speech recognition.
+  final bool auto;
+}
+
+class Chapter {
+  const Chapter(this.title, this.start, this.end);
+  final String title;
+  final double start;
+  final double end;
+
+  Map<String, Object?> toJson() => {'title': title, 'start': start, 'end': end};
+  factory Chapter.fromJson(Map<String, Object?> j) => Chapter(
+    j['title'] as String? ?? '',
+    (j['start'] as num).toDouble(),
+    (j['end'] as num).toDouble(),
+  );
+}
+
 enum LinkKind { media, file, page, playlist, problem }
 
 /// Why a link could not give us media, in the user's terms.
@@ -176,8 +276,18 @@ class LinkResult {
     this.images = const [],
     this.page,
     this.entries = const [],
+    this.more = false,
     this.issue,
+    this.detail,
     this.isLive = false,
+    this.formats,
+    this.subtitles = const [],
+    this.chapters = const [],
+    this.id,
+    this.artist,
+    this.track,
+    this.album,
+    this.date,
   });
 
   final String url;
@@ -194,8 +304,26 @@ class LinkResult {
   final List<Choice> images;
   final Choice? page;
   final List<PlaylistEntry> entries;
+
+  /// The list goes on: only the first part was read.
+  final bool more;
   final Issue? issue;
+
+  /// What the site or the network said, for "copy details".
+  final String? detail;
   final bool isLive;
+
+  /// Everything on offer, for picking a codec, frame rate or language.
+  final MediaFormats? formats;
+  final List<Subtitle> subtitles;
+  final List<Chapter> chapters;
+  final String? id;
+  final String? artist;
+  final String? track;
+  final String? album;
+
+  /// As the site gives it: 20261222.
+  final String? date;
 
   bool get hasMedia =>
       video.isNotEmpty || audio.isNotEmpty || videoOnly.isNotEmpty;
@@ -232,7 +360,17 @@ class LinkResult {
     images: images ?? this.images,
     page: page ?? this.page,
     entries: entries,
+    more: more,
     issue: issue ?? this.issue,
+    detail: detail,
     isLive: isLive,
+    formats: formats,
+    subtitles: subtitles,
+    chapters: chapters,
+    id: id,
+    artist: artist,
+    track: track,
+    album: album,
+    date: date,
   );
 }

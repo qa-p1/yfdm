@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Send to yfdm",
+  "version": "1.0.0",
+  "description": "Sends the page, link, video or picture you choose to the yfdm app on this computer.",
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "action": { "default_title": "Send to yfdm", "default_popup": "popup.html", "default_icon": { "16": "icons/16.png", "32": "icons/32.png" } },
+  "background": { "service_worker": "background.js", "scripts": ["background.js"] },
+  "permissions": ["activeTab", "contextMenus", "scripting"],
+  "commands": { "send-page": { "suggested_key": { "default": "Alt+Shift+Y" }, "description": "Send this page to yfdm" } },
+  "minimum_chrome_version": "121",
+  "browser_specific_settings": { "gecko": { "id": "yfdm@qap1.github.io", "strict_min_version": "121.0", "data_collection_permissions": { "required": ["none"] } } }
+}

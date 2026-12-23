@@ -6,6 +6,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import zipfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 import yfdm_service  # noqa: E402
@@ -89,6 +90,78 @@ class ServiceTest(unittest.TestCase):
         v = 'tt_chain_token=abc; Domain=.tiktok.com; Path=/; Secure; Expires=1800000000; ttwid=1%7Cx; Domain=.tiktok.com; Path=/'
         self.assertEqual(yfdm_service.cookie_header(v), 'tt_chain_token=abc; ttwid=1%7Cx')
         self.assertIsNone(yfdm_service.cookie_header(''))
+
+    def test_subtitles_prefer_srt_and_only_the_spoken_automatic_ones(self):
+        info = {
+            'language': 'en',
+            'subtitles': {'de': [{'ext': 'vtt', 'url': 'v'}, {'ext': 'srt', 'url': 's', 'name': 'German'}],
+                          'live_chat': [{'ext': 'json', 'url': 'x'}]},
+            'automatic_captions': {'en-orig': [{'ext': 'vtt', 'url': 'a'}], 'en': [{'ext': 'vtt', 'url': 'b'}],
+                                   'fr': [{'ext': 'vtt', 'url': 'c'}]},
+        }
+        self.assertEqual(yfdm_service._subtitles(info), [
+            {'lang': 'de', 'name': 'German', 'ext': 'srt', 'url': 's', 'auto': False},
+            {'lang': 'en', 'name': 'en', 'ext': 'vtt', 'url': 'a', 'auto': True},
+        ])
+        self.assertEqual(yfdm_service._subtitles({}), [])
+
+    def test_thumbnail_is_one_that_exists(self):
+        best = yfdm_service._best_thumbnail
+        self.assertEqual(best({'thumbnail': 'x', 'thumbnails': [
+            {'url': 'small', 'width': 10, 'height': 10},
+            {'url': 'big', 'width': 100, 'height': 50},
+            {'url': 'guess', 'preference': 9},
+        ]}), 'big')
+        self.assertEqual(best({'thumbnail': 'x', 'thumbnails': [{'url': 'guess'}]}), 'x')
+        self.assertIsNone(best({}))
+        self.assertEqual(best({'thumbnail': '/a.jpg', 'webpage_url': 'https://x.example/b/c'}), 'https://x.example/a.jpg')
+
+    def test_chapters(self):
+        got = yfdm_service._chapters({'chapters': [{'start_time': 0, 'end_time': 5, 'title': 'Intro'},
+                                                   {'start_time': 5, 'end_time': 9}]})
+        self.assertEqual(got, [{'title': 'Intro', 'start': 0, 'end': 5}, {'title': 'Part 2', 'start': 5, 'end': 9}])
+
+    def test_download_saves_every_format_on_its_own(self):
+        class B:
+            def send(self, _):
+                pass
+        out = tempfile.mkdtemp()
+        r = self.svc.download({'id': '1', 'url': self.base + '/page', 'dir': out, 'formats': ['best', 'best']}, B())
+        self.assertEqual([os.path.basename(p) for p in r['paths']], ['part0.mp4', 'part1.mp4'])
+        self.assertTrue(all(os.path.getsize(p) == 2012 for p in r['paths']))
+
+    def test_update_is_used_and_a_broken_one_is_thrown_away(self):
+        d = tempfile.mkdtemp()
+        wheel = os.path.join(d, 'w.whl')
+
+        def make(init):
+            with zipfile.ZipFile(wheel, 'w') as z:
+                z.writestr('yt_dlp/__init__.py', init)
+                z.writestr('yt_dlp/version.py', "__version__ = '2999.1'")
+        saved = {k: v for k, v in sys.modules.items() if k.split('.')[0] == 'yt_dlp'}
+        path = list(sys.path)
+        try:
+            for name in saved:
+                del sys.modules[name]
+            make('ok = True')
+            self.assertTrue(yfdm_service.install_update(d, '2999.1', [wheel], '1'))
+            self.assertEqual(yfdm_service.activate_update(d, '1'), '2999.1')
+            self.assertTrue(sys.modules['yt_dlp'].ok)
+            # A newer app brings its own.
+            self.assertIsNone(yfdm_service.activate_update(d, '2'))
+            for name in [m for m in sys.modules if m.split('.')[0] == 'yt_dlp']:
+                del sys.modules[name]
+            make('raise RuntimeError()')
+            yfdm_service.install_update(d, '2999.2', [wheel], '1')
+            self.assertIsNone(yfdm_service.activate_update(d, '1'))
+            self.assertFalse(os.path.exists(os.path.join(d, 'updates')))
+            with self.assertRaises(ValueError):
+                yfdm_service.install_update(d, '../x', [wheel], '1')
+        finally:
+            for name in [m for m in sys.modules if m.split('.')[0] == 'yt_dlp']:
+                del sys.modules[name]
+            sys.modules.update(saved)
+            sys.path[:] = path
 
     def test_bad_token_closes(self):
         a, b = socket.socketpair()

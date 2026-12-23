@@ -16,10 +16,13 @@ import hmac
 import itertools
 import json
 import os
+import re
 import shutil
 import socket
+import sys
 import threading
-import traceback
+import urllib.parse
+import zipfile
 from concurrent.futures import Future
 
 _local = threading.local()
@@ -128,6 +131,7 @@ def _handle(bridge: Bridge, service: 'Service', msg: dict) -> None:
 # ---------------------------------------------------------------------------
 
 _ERROR_RULES = [
+    ('protected', ('drm protected', 'drm-protected', 'is drm')),
     ('login', ('sign in', 'log in', 'login', 'logged-in', 'cookies', 'private', 'members-only',
                'age-restricted', 'confirm your age', 'inappropriate for some users', 'rate-limit',
                'not a bot')),
@@ -180,7 +184,7 @@ def register_js_provider() -> bool:
         PROVIDER_NAME = 'yfdm'
         JS_RUNTIME_NAME = 'yfdm-quickjs'
         PROVIDER_VERSION = '1.0.0'
-        BUG_REPORT_LOCATION = 'https://github.com/qa-p1/yfdm00/issues'
+        BUG_REPORT_LOCATION = 'https://github.com/qa-p1/yfdm/issues'
 
         @property
         def runtime_info(self):
@@ -206,6 +210,68 @@ def register_js_provider() -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Newer yt-dlp without a new app
+# ---------------------------------------------------------------------------
+
+
+def _updates(data_dir: str) -> str:
+    return os.path.join(data_dir, 'updates')
+
+
+def install_update(data_dir: str, version: str, wheels: list[str], app: str = '') -> bool:
+    """Unpack downloaded wheels; they are used from the next start on."""
+    if not re.fullmatch(r'\d[0-9A-Za-z.]*', version):
+        raise ValueError('bad version')
+    root = _updates(data_dir)
+    target = os.path.join(root, version)
+    shutil.rmtree(target, ignore_errors=True)
+    os.makedirs(target)
+    for wheel in wheels:
+        with zipfile.ZipFile(wheel) as z:
+            z.extractall(target)
+    with open(os.path.join(target, 'yt_dlp', 'version.py'), encoding='utf-8') as f:
+        compile(f.read(), 'version.py', 'exec')
+    tmp = os.path.join(root, 'current.tmp')
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump({'version': version, 'app': app}, f)
+    os.replace(tmp, os.path.join(root, 'current.json'))
+    return True
+
+
+def activate_update(data_dir: str, app: str = '') -> str | None:
+    """Put an installed yt-dlp ahead of the one in the app. A version that did
+    not load, or was fetched for an older app, is thrown away."""
+    root = _updates(data_dir)
+    current, trying = os.path.join(root, 'current.json'), os.path.join(root, 'trying')
+    try:
+        with open(current, encoding='utf-8') as f:
+            info = json.load(f)
+        path = os.path.join(root, info['version'])
+        if os.path.exists(trying) or info.get('app') != app or not os.path.isdir(path):
+            raise ValueError('not usable')
+    except (OSError, ValueError, KeyError):
+        shutil.rmtree(root, ignore_errors=True)
+        return None
+    with open(trying, 'w'):
+        pass
+    sys.path.insert(0, path)
+    try:
+        import yt_dlp  # noqa: F401
+    except Exception:  # noqa: BLE001 - whatever is wrong, the bundled one works
+        sys.path.remove(path)
+        for name in [m for m in sys.modules if m.split('.')[0] in ('yt_dlp', 'yt_dlp_ejs')]:
+            del sys.modules[name]
+        shutil.rmtree(root, ignore_errors=True)
+        return None
+    os.remove(trying)
+    for name in os.listdir(root):
+        old = os.path.join(root, name)
+        if os.path.isdir(old) and name != info['version']:
+            shutil.rmtree(old, ignore_errors=True)
+    return info['version']
+
+
+# ---------------------------------------------------------------------------
 # Service
 # ---------------------------------------------------------------------------
 
@@ -215,6 +281,10 @@ _FORMAT_KEYS = (
     'language', 'dynamic_range', 'audio_channels', 'fragment_base_url', 'quality', 'source_preference',
     'has_drm',
 )
+
+
+# Items read from a playlist unless the app asks for more.
+DEFAULT_LIST = 500
 
 
 class _QuietLogger:
@@ -231,7 +301,6 @@ class Service:
     def __init__(self, data_dir: str):
         self.data_dir = data_dir
         os.makedirs(os.path.join(data_dir, 'cache'), exist_ok=True)
-        self.has_ffmpeg = shutil.which('ffmpeg') is not None
         self._cancel: dict[str, threading.Event] = {}
         self.js_ready = register_js_provider()
 
@@ -241,12 +310,13 @@ class Service:
             version = yt_dlp.version.__version__
         except Exception:
             version = None
-        return {'ytdlp': version, 'ffmpeg': self.has_ffmpeg, 'js': self.js_ready}
+        return {'ytdlp': version, 'js': self.js_ready}
 
     def dispatch(self, msg: dict, bridge: Bridge):
         op = msg.get('op')
         if op == 'probe':
-            return self.probe(str(msg['url']), cookies=msg.get('cookies'), browser=msg.get('browser'))
+            return self.probe(str(msg['url']), cookies=msg.get('cookies'), browser=msg.get('browser'),
+                              proxy=msg.get('proxy'), limit=msg.get('limit'))
         if op == 'download':
             return self.download(msg, bridge)
         if op == 'cancel':
@@ -254,13 +324,17 @@ class Service:
             if ev:
                 ev.set()
             return True
+        if op == 'install_update':
+            return install_update(self.data_dir, str(msg['version']), [str(w) for w in msg['wheels']],
+                                  str(msg.get('app') or ''))
         if op == 'ping':
             return 'pong'
         raise ValueError(f'unknown op {op!r}')
 
     # -- probing ------------------------------------------------------------
 
-    def _ydl_params(self, cookies: str | None = None, browser: str | None = None, **extra) -> dict:
+    def _ydl_params(self, cookies: str | None = None, browser: str | None = None,
+                    proxy: str | None = None, **extra) -> dict:
         params = {
             'quiet': True,
             'no_warnings': True,
@@ -269,7 +343,6 @@ class Service:
             'skip_download': True,
             'noplaylist': True,
             'extract_flat': 'in_playlist',
-            'playlistend': 300,
             'socket_timeout': 20,
             'retries': 2,
             'cachedir': os.path.join(self.data_dir, 'cache'),
@@ -280,16 +353,25 @@ class Service:
         if browser:
             # Desktop only: borrow the sign-in from the user's own browser.
             params['cookiesfrombrowser'] = (browser,)
+        if proxy:
+            params['proxy'] = proxy
         params.update(extra)
         return params
 
-    def probe(self, url: str, cookies: str | None = None, browser: str | None = None) -> dict:
+    def probe(self, url: str, cookies: str | None = None, browser: str | None = None,
+              proxy: str | None = None, limit: int | None = None) -> dict:
         from yt_dlp import YoutubeDL
 
-        with YoutubeDL(self._ydl_params(cookies, browser)) as ydl:
+        # One more than asked for tells us whether the list goes on.
+        limit = int(limit or DEFAULT_LIST)
+        with YoutubeDL(self._ydl_params(cookies, browser, proxy, playlistend=limit + 1)) as ydl:
             info = ydl.extract_info(url, download=False)
             info = ydl.sanitize_info(info)
-        return normalize(info)
+        out = normalize(info)
+        if out['kind'] == 'playlist':
+            out['more'] = len(out['entries']) > limit
+            out['entries'] = out['entries'][:limit]
+        return out
 
     # -- downloading (fallback for protocols the app engine does not speak) --
 
@@ -313,35 +395,33 @@ class Service:
                 })
 
         out_dir = str(msg['dir'])
-        stem = str(msg.get('stem') or '%(title).150B')
-        params = self._ydl_params(
-            msg.get('cookies'),
-            msg.get('browser'),
-            skip_download=False,
-            format=str(msg.get('format') or 'best'),
-            outtmpl={'default': os.path.join(out_dir, stem + '.%(ext)s')},
-            progress_hooks=[hook],
-            concurrent_fragment_downloads=4,
-            overwrites=False,
-            continuedl=True,
-            restrictfilenames=False,
-            windowsfilenames=True,
-            extract_flat=False,
-        )
-        audio = msg.get('audio_format')
-        if audio and self.has_ffmpeg:
-            params['postprocessors'] = [{
-                'key': 'FFmpegExtractAudio', 'preferredcodec': audio, 'preferredquality': '0'}]
-        elif self.has_ffmpeg:
-            params['merge_output_format'] = msg.get('merge_ext') or 'mp4'
+        # The app joins and converts, so every format is saved on its own.
+        formats = [str(f) for f in msg.get('formats') or ['best']]
+        paths = []
         try:
-            with YoutubeDL(params) as ydl:
-                info = ydl.extract_info(str(msg['url']), download=True)
-                info = ydl.sanitize_info(info)
-                path = None
-                for item in info.get('requested_downloads') or []:
-                    path = item.get('filepath') or path
-                return {'path': path or ydl.prepare_filename(info)}
+            for i, fmt in enumerate(formats):
+                params = self._ydl_params(
+                    msg.get('cookies'),
+                    msg.get('browser'),
+                    msg.get('proxy'),
+                    skip_download=False,
+                    format=fmt,
+                    outtmpl={'default': os.path.join(out_dir, f'part{i}.%(ext)s')},
+                    progress_hooks=[hook],
+                    concurrent_fragment_downloads=max(1, min(int(msg.get('connections') or 4), 16)),
+                    ratelimit=msg.get('speed_limit') or None,
+                    overwrites=False,
+                    continuedl=True,
+                    extract_flat=False,
+                    fixup='never',
+                )
+                with YoutubeDL(params) as ydl:
+                    info = ydl.sanitize_info(ydl.extract_info(str(msg['url']), download=True))
+                    path = None
+                    for item in info.get('requested_downloads') or []:
+                        path = item.get('filepath') or path
+                    paths.append(path or ydl.prepare_filename(info))
+            return {'paths': paths}
         except KeyboardInterrupt:
             raise RuntimeError('cancelled')
         finally:
@@ -381,14 +461,56 @@ def cookie_header(value: str | None) -> str | None:
     return '; '.join(pairs) or None
 
 
+_SUB_EXTS = ('srt', 'vtt', 'ttml', 'ass')
+
+
+def _subtitles(info: dict) -> list[dict]:
+    """Real subtitles first, then automatic captions in the spoken language only:
+    sites offer a machine translation into every other language as well."""
+    out = []
+    spoken = (info.get('language') or '').split('-')[0]
+
+    def add(lang, tracks, auto):
+        usable = [t for t in tracks or [] if t.get('url') and t.get('ext') in _SUB_EXTS
+                  and not str(t.get('protocol') or '').startswith('m3u8')]
+        if not usable:
+            return
+        best = min(usable, key=lambda t: _SUB_EXTS.index(t['ext']))
+        out.append({'lang': lang, 'name': best.get('name') or lang, 'ext': best['ext'],
+                    'url': best['url'], 'auto': auto})
+
+    for lang, tracks in (info.get('subtitles') or {}).items():
+        if lang != 'live_chat':
+            add(lang, tracks, False)
+    captions = info.get('automatic_captions') or {}
+    original = [k for k in captions if k.endswith('-orig')]
+    wanted = original or [k for k in captions if spoken and k.split('-')[0] == spoken][:1]
+    if not wanted and len(captions) == 1:
+        wanted = list(captions)
+    for lang in wanted:
+        add(lang.removesuffix('-orig'), captions[lang], True)
+    return out
+
+
+def _chapters(info: dict) -> list[dict]:
+    out = []
+    for c in info.get('chapters') or []:
+        if c.get('start_time') is not None and c.get('end_time') is not None:
+            out.append({'title': c.get('title') or f'Part {len(out) + 1}',
+                        'start': c['start_time'], 'end': c['end_time']})
+    return out
+
+
 def _best_thumbnail(info: dict) -> str | None:
-    thumbs = [t for t in (info.get('thumbnails') or []) if t.get('url')]
-    if thumbs:
-        def score(t):
-            return ((t.get('preference') or 0), (t.get('width') or 0) * (t.get('height') or 0))
-        # Avoid webp-only giants when a jpg of similar size exists; Flutter decodes both.
-        return max(thumbs, key=score)['url']
-    return info.get('thumbnail')
+    # Without a size it is an address yt-dlp only guesses at: YouTube's
+    # maxresdefault, for one, doesn't exist for every video.
+    known = [t for t in (info.get('thumbnails') or []) if t.get('url') and t.get('width') and t.get('height')]
+    if known:
+        best = max(known, key=lambda t: (t.get('preference') or 0, t['width'] * t['height']))['url']
+    else:
+        best = info.get('thumbnail')
+    # Some pages leave out the site: "/cover.jpg".
+    return urllib.parse.urljoin(info.get('webpage_url') or info.get('url') or '', best) if best else None
 
 
 def normalize(info: dict) -> dict:
@@ -401,6 +523,13 @@ def normalize(info: dict) -> dict:
         'thumbnail': _best_thumbnail(info),
         'duration': info.get('duration'),
         'is_live': bool(info.get('is_live')),
+        'id': info.get('id'),
+        'artist': info.get('artist') or info.get('creator'),
+        'track': info.get('track'),
+        'album': info.get('album'),
+        'date': info.get('upload_date') or info.get('release_date'),
+        'subtitles': _subtitles(info),
+        'chapters': _chapters(info),
     }
     if kind in ('playlist', 'multi_video'):
         entries = []

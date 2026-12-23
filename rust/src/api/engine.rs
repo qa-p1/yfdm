@@ -41,6 +41,24 @@ pub fn job_start(spec: JobSpec) -> Result<()> {
     Ok(())
 }
 
+/// Settings for the whole app: total speed in bytes per second (0 for no
+/// limit) and an optional proxy.
+pub fn engine_configure(speed_limit: u64, proxy: Option<String>) -> Result<()> {
+    engine()?.configure(speed_limit, proxy.as_deref())
+}
+
+/// Change one job's own speed limit, also while it runs.
+pub fn job_set_limit(id: String, speed_limit: u64) -> Result<()> {
+    engine()?.set_job_limit(&id, speed_limit);
+    Ok(())
+}
+
+/// Stop recording a live stream and keep what there is.
+pub fn job_finish(id: String) -> Result<()> {
+    engine()?.finish(&id);
+    Ok(())
+}
+
 pub fn job_pause(id: String) -> Result<()> {
     engine()?.pause(&id);
     Ok(())
@@ -111,6 +129,50 @@ pub async fn stream_variants(url: String, headers: Vec<(String, String)>) -> Res
 pub async fn js_eval(script: String) -> Result<String> {
     let rt = engine()?.runtime();
     rt.spawn_blocking(move || core::js::eval(&script)).await?
+}
+
+/// Save a page as one HTML file with its styles and images inside. Returns the
+/// path and how many pieces were left out (too big or unreachable).
+pub async fn save_page(url: String, dir: String, stem: String) -> Result<(String, u32)> {
+    on_engine(async move {
+        let (html, missed) = core::page::bundle(&url).await?;
+        std::fs::create_dir_all(&dir)?;
+        let path = core::names::unique_path(std::path::Path::new(&dir), &core::names::sanitize_stem(&stem), "html");
+        std::fs::write(&path, html)?;
+        Ok((path.display().to_string(), missed))
+    })
+    .await
+}
+
+/// A small file or API answer, through the same proxy as everything else.
+pub async fn http_get(url: String, max: u32) -> Result<Vec<u8>> {
+    on_engine(async move {
+        let mut resp = core::net::page_client().get(&url).send().await?;
+        if !resp.status().is_success() {
+            return Err(anyhow!(core::net::status_error(resp.status().as_u16())));
+        }
+        let mut out = Vec::new();
+        while let Some(b) = resp.chunk().await? {
+            out.extend_from_slice(&b);
+            if out.len() > max as usize {
+                return Err(anyhow!("answer too big"));
+            }
+        }
+        Ok(out)
+    })
+    .await
+}
+
+/// Bytes free where `path` is, or null when the system won't say.
+#[flutter_rust_bridge::frb(sync)]
+pub fn free_space(path: String) -> Option<u64> {
+    fs4::available_space(path).ok()
+}
+
+/// A free path in `dir` for this name: adds " (2)" and so on when taken.
+#[flutter_rust_bridge::frb(sync)]
+pub fn free_path(dir: String, stem: String, ext: String) -> String {
+    core::names::unique_path(std::path::Path::new(&dir), &core::names::sanitize_stem(&stem), &ext).display().to_string()
 }
 
 #[flutter_rust_bridge::frb(sync)]

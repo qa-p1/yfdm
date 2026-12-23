@@ -19,6 +19,10 @@ pub struct PartSpec {
     pub ext: String,
     pub init_url: Option<String>,
     pub segment_urls: Vec<String>,
+    /// Nice to have (subtitles, a cover): the job goes on without it.
+    pub optional: bool,
+    /// Keep recording a live stream until it ends or `job_finish`.
+    pub live: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -30,6 +34,13 @@ pub struct JobSpec {
     pub parts: Vec<PartSpec>,
     /// Join the parts (video + audio) into one file.
     pub mux: bool,
+    /// Leave the parts in the job's work folder (`part0`, `part1`...) and
+    /// report that folder as the path, for the app to finish the file itself.
+    pub keep_parts: bool,
+    /// Connections per file.
+    pub connections: u32,
+    /// Bytes per second for this job alone; 0 for no limit.
+    pub speed_limit: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

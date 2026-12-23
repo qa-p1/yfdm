@@ -23,6 +23,25 @@ Stream<JobEvent> engineEvents() =>
 Future<void> jobStart({required JobSpec spec}) =>
     RustLib.instance.api.crateApiEngineJobStart(spec: spec);
 
+/// Settings for the whole app: total speed in bytes per second (0 for no
+/// limit) and an optional proxy.
+Future<void> engineConfigure({required BigInt speedLimit, String? proxy}) =>
+    RustLib.instance.api.crateApiEngineEngineConfigure(
+      speedLimit: speedLimit,
+      proxy: proxy,
+    );
+
+/// Change one job's own speed limit, also while it runs.
+Future<void> jobSetLimit({required String id, required BigInt speedLimit}) =>
+    RustLib.instance.api.crateApiEngineJobSetLimit(
+      id: id,
+      speedLimit: speedLimit,
+    );
+
+/// Stop recording a live stream and keep what there is.
+Future<void> jobFinish({required String id}) =>
+    RustLib.instance.api.crateApiEngineJobFinish(id: id);
+
 Future<void> jobPause({required String id}) =>
     RustLib.instance.api.crateApiEngineJobPause(id: id);
 
@@ -45,6 +64,31 @@ Future<List<StreamVariant>> streamVariants({
 /// Run a script in the embedded JavaScript engine; returns what it printed.
 Future<String> jsEval({required String script}) =>
     RustLib.instance.api.crateApiEngineJsEval(script: script);
+
+/// Save a page as one HTML file with its styles and images inside. Returns the
+/// path and how many pieces were left out (too big or unreachable).
+Future<(String, int)> savePage({
+  required String url,
+  required String dir,
+  required String stem,
+}) =>
+    RustLib.instance.api.crateApiEngineSavePage(url: url, dir: dir, stem: stem);
+
+/// A small file or API answer, through the same proxy as everything else.
+Future<Uint8List> httpGet({required String url, required int max}) =>
+    RustLib.instance.api.crateApiEngineHttpGet(url: url, max: max);
+
+/// Bytes free where `path` is, or null when the system won't say.
+BigInt? freeSpace({required String path}) =>
+    RustLib.instance.api.crateApiEngineFreeSpace(path: path);
+
+/// A free path in `dir` for this name: adds " (2)" and so on when taken.
+String freePath({
+  required String dir,
+  required String stem,
+  required String ext,
+}) =>
+    RustLib.instance.api.crateApiEngineFreePath(dir: dir, stem: stem, ext: ext);
 
 String safeFileStem({required String name}) =>
     RustLib.instance.api.crateApiEngineSafeFileStem(name: name);

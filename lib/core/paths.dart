@@ -43,3 +43,12 @@ Future<String> defaultDownloadDir() async {
     ..createSync(recursive: true);
   return d.path;
 }
+
+/// iPhones move the app's folder with every update: the part of [path] after
+/// Documents stays, the part before it becomes [documents].
+String inDocuments(String path, String documents) {
+  const mark = '/Documents';
+  final i = path.indexOf('$mark/');
+  if (i >= 0) return '$documents${path.substring(i + mark.length)}';
+  return path.endsWith(mark) ? documents : path;
+}

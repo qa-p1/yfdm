@@ -36,6 +36,8 @@ pub struct Plan {
     pub init: Option<Segment>,
     pub segments: Vec<Segment>,
     pub live: bool,
+    /// Seconds a piece lasts at most: how often a live playlist grows.
+    pub target: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -112,7 +114,7 @@ pub fn parse_playlist(text: &str, base_url: &str) -> Result<Playlist> {
             Ok(Playlist::Master(vs))
         }
         Ok(m3u8_rs::Playlist::MediaPlaylist(m)) => {
-            let mut plan = Plan { live: !m.end_list, ..Default::default() };
+            let mut plan = Plan { live: !m.end_list, target: m.target_duration, ..Default::default() };
             let mut key: Option<Key> = None;
             let mut map: Option<Segment> = None;
             let mut last_end: HashMap<String, u64> = HashMap::new();
@@ -163,14 +165,19 @@ pub async fn fetch_text(url: &str, headers: &[(String, String)]) -> Result<Strin
 
 /// Resolve a playlist URL to a media plan, choosing the best variant of a master.
 pub async fn load_plan(url: &str, headers: &[(String, String)]) -> Result<Plan> {
+    Ok(resolve_plan(url, headers).await?.1)
+}
+
+/// The media playlist's own address, and what is in it.
+async fn resolve_plan(url: &str, headers: &[(String, String)]) -> Result<(String, Plan)> {
     let text = fetch_text(url, headers).await?;
     match parse_playlist(&text, url)? {
-        Playlist::Media(p) => Ok(p),
+        Playlist::Media(p) => Ok((url.to_string(), p)),
         Playlist::Master(vs) => {
             let best = vs.first().ok_or_else(|| anyhow!("empty playlist"))?;
             let text = fetch_text(&best.url, headers).await?;
             match parse_playlist(&text, &best.url)? {
-                Playlist::Media(p) => Ok(p),
+                Playlist::Media(p) => Ok((best.url.clone(), p)),
                 Playlist::Master(_) => bail!("nested master playlist"),
             }
         }
@@ -189,13 +196,16 @@ pub async fn variants(url: &str, headers: &[(String, String)]) -> Result<Vec<Var
 struct State {
     next: usize,
     bytes: u64,
+    /// Live only: the number of the next piece wanted.
+    #[serde(default)]
+    seq: Option<u64>,
 }
 
 fn state_path(dest: &Path) -> PathBuf {
     PathBuf::from(format!("{}.state", dest.display()))
 }
 
-async fn get_bytes(seg: &Segment, headers: &[(String, String)], cancel: &tokio_util::sync::CancellationToken) -> Result<Vec<u8>> {
+async fn get_bytes(seg: &Segment, headers: &[(String, String)], ctl: &Ctl) -> Result<Vec<u8>> {
     let mut attempt = 0u32;
     loop {
         attempt += 1;
@@ -209,18 +219,33 @@ async fn get_bytes(seg: &Segment, headers: &[(String, String)], cancel: &tokio_u
             if !(200..300).contains(&status) {
                 bail!(status_error(status));
             }
-            Ok(resp.bytes().await?.to_vec())
+            let mut out = Vec::with_capacity(resp.content_length().unwrap_or(0) as usize);
+            let mut body = resp.bytes_stream();
+            loop {
+                tokio::select! {
+                    _ = ctl.cancel.cancelled() => bail!(NetError::Stopped),
+                    next = body.next() => match next {
+                        Some(b) => {
+                            let b = b?;
+                            out.extend_from_slice(&b);
+                            ctl.throttle(b.len()).await;
+                        }
+                        None => break,
+                    }
+                }
+            }
+            Ok(out)
         }
         .await;
         match res {
             Ok(b) => return Ok(b),
             Err(e) => {
-                let fatal = matches!(e.downcast_ref::<NetError>(), Some(NetError::Expired(_)) | Some(NetError::Status(404)));
+                let fatal = matches!(e.downcast_ref::<NetError>(), Some(NetError::Stopped) | Some(NetError::Expired(_)) | Some(NetError::Status(404)));
                 if fatal || attempt >= 6 {
                     return Err(e);
                 }
                 tokio::select! {
-                    _ = cancel.cancelled() => bail!(NetError::Stopped),
+                    _ = ctl.cancel.cancelled() => bail!(NetError::Stopped),
                     _ = tokio::time::sleep(Duration::from_millis(300 * 2u64.pow(attempt.min(5)))) => {}
                 }
             }
@@ -241,6 +266,108 @@ fn seq_iv(seq: u64) -> [u8; 16] {
     iv
 }
 
+type Keys = Arc<Mutex<HashMap<String, Vec<u8>>>>;
+
+/// One piece, decrypted when the playlist says it is encrypted.
+async fn fetch_piece(seg: &Segment, headers: &[(String, String)], keys: &Keys, ctl: &Ctl) -> Result<Vec<u8>> {
+    let data = get_bytes(seg, headers, ctl).await?;
+    let Some(k) = &seg.key else { return Ok(data) };
+    let cached = keys.lock().unwrap().get(&k.url).cloned();
+    let key = match cached {
+        Some(key) => key,
+        None => {
+            let key = get_bytes(&Segment { url: k.url.clone(), range: None, key: None, seq: 0 }, headers, ctl).await?;
+            keys.lock().unwrap().insert(k.url.clone(), key.clone());
+            key
+        }
+    };
+    decrypt(data, &key, k.iv.unwrap_or_else(|| seq_iv(seg.seq)))
+}
+
+/// Record a live stream until it ends or `ctl.finish` asks to stop. Starts with
+/// everything the playlist still holds. A pause leaves a gap when it is longer
+/// than what the playlist keeps.
+pub async fn record(url: &str, headers: &[(String, String)], dest: &Path, ctl: &Ctl) -> Result<()> {
+    let (media_url, mut plan) = resolve_plan(url, headers).await?;
+    if !plan.live {
+        return download(&plan, headers, dest, ctl).await;
+    }
+    let mut st: State = std::fs::read_to_string(state_path(dest))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .filter(|s: &State| s.seq.is_some() && dest.exists())
+        .unwrap_or_default();
+    let mut file = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(dest)?;
+    file.set_len(st.bytes)?;
+    std::io::Seek::seek(&mut file, std::io::SeekFrom::End(0))?;
+    if st.bytes == 0 {
+        if let Some(init) = &plan.init {
+            let b = get_bytes(init, headers, ctl).await?;
+            file.write_all(&b)?;
+            st.bytes = b.len() as u64;
+        }
+    }
+    ctl.counter.set_done(st.bytes);
+    let keys: Keys = Arc::default();
+    let mut misses = 0;
+    loop {
+        let from = st.seq.unwrap_or(0);
+        for seg in plan.segments.iter().filter(|s| s.seq >= from) {
+            match fetch_piece(seg, headers, &keys, ctl).await {
+                Ok(b) => {
+                    file.write_all(&b)?;
+                    st.bytes += b.len() as u64;
+                    ctl.counter.set_done(st.bytes);
+                }
+                Err(e) if matches!(e.downcast_ref::<NetError>(), Some(NetError::Stopped)) => {
+                    file.flush()?;
+                    save(dest, &st);
+                    return Err(e);
+                }
+                // One lost piece is a short gap, not the end of the recording.
+                Err(e) if st.bytes == 0 => return Err(e),
+                Err(_) => {}
+            }
+            st.seq = Some(seg.seq + 1);
+            save(dest, &st);
+            if ctl.finish.is_cancelled() {
+                break;
+            }
+        }
+        if !plan.live || ctl.finish.is_cancelled() {
+            break;
+        }
+        tokio::select! {
+            _ = ctl.cancel.cancelled() => {
+                file.flush()?;
+                save(dest, &st);
+                bail!(NetError::Stopped);
+            }
+            _ = ctl.finish.cancelled() => break,
+            _ = tokio::time::sleep(Duration::from_millis((plan.target * 500).clamp(500, 6000))) => {}
+        }
+        match fetch_text(&media_url, headers).await.and_then(|t| parse_playlist(&t, &media_url)) {
+            Ok(Playlist::Media(p)) => {
+                plan = p;
+                misses = 0;
+            }
+            Ok(Playlist::Master(_)) => break,
+            // Many sites just take the playlist away when the stream is over.
+            Err(_) => {
+                misses += 1;
+                plan.segments.clear();
+                if misses >= 6 {
+                    break;
+                }
+            }
+        }
+    }
+    file.flush()?;
+    ctl.counter.set_total(st.bytes);
+    let _ = std::fs::remove_file(state_path(dest));
+    Ok(())
+}
+
 /// Download every piece of `plan` into `dest`, in order. Resumable.
 pub async fn download(plan: &Plan, headers: &[(String, String)], dest: &Path, ctl: &Ctl) -> Result<()> {
     let mut st: State = std::fs::read_to_string(state_path(dest))
@@ -258,7 +385,7 @@ pub async fn download(plan: &Plan, headers: &[(String, String)], dest: &Path, ct
         st = State::default();
         let mut f = std::fs::File::create(dest)?;
         if let Some(init) = &plan.init {
-            let b = get_bytes(init, headers, &ctl.cancel).await?;
+            let b = get_bytes(init, headers, ctl).await?;
             f.write_all(&b)?;
             st.bytes = b.len() as u64;
         }
@@ -266,33 +393,16 @@ pub async fn download(plan: &Plan, headers: &[(String, String)], dest: &Path, ct
     };
     ctl.counter.set_done(st.bytes);
 
-    let keys: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::default();
+    let keys: Keys = Arc::default();
     let total_pieces = plan.segments.len();
     let todo: Vec<Segment> = plan.segments[st.next.min(total_pieces)..].to_vec();
     let mut fetched = stream::iter(todo.into_iter().map(|seg| {
         let keys = keys.clone();
-        let cancel = ctl.cancel.clone();
+        let ctl = ctl.clone();
         let headers = headers.to_vec();
-        async move {
-            let data = get_bytes(&seg, &headers, &cancel).await?;
-            match &seg.key {
-                None => Ok(data),
-                Some(k) => {
-                    let cached = keys.lock().unwrap().get(&k.url).cloned();
-                    let key = match cached {
-                        Some(key) => key,
-                        None => {
-                            let key = get_bytes(&Segment { url: k.url.clone(), range: None, key: None, seq: 0 }, &headers, &cancel).await?;
-                            keys.lock().unwrap().insert(k.url.clone(), key.clone());
-                            key
-                        }
-                    };
-                    decrypt(data, &key, k.iv.unwrap_or_else(|| seq_iv(seg.seq)))
-                }
-            }
-        }
+        async move { fetch_piece(&seg, &headers, &keys, &ctl).await }
     }))
-    .buffered(6);
+    .buffered(ctl.connections.clamp(1, 16));
 
     let mut written_pieces = st.next;
     loop {
@@ -345,7 +455,7 @@ pub fn plan_from_urls(init: Option<String>, urls: Vec<String>) -> Plan {
     Plan {
         init: init.map(|url| Segment { url, range: None, key: None, seq: 0 }),
         segments: urls.into_iter().enumerate().map(|(i, url)| Segment { url, range: None, key: None, seq: i as u64 }).collect(),
-        live: false,
+        ..Default::default()
     }
 }
 
@@ -417,6 +527,30 @@ mod tests {
         download(&plan, &[], &dest, &ctl).await.unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), expect);
         assert_eq!(ctl.counter.total(), expect.len() as u64);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn records_live_until_told_to_finish() {
+        let mut routes = HashMap::new();
+        let mut list = String::from("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:40\n");
+        for i in 0..5u8 {
+            routes.insert(format!("/l{i}.ts"), (vec![i; 1000], "video/mp2t".to_string()));
+            list.push_str(&format!("#EXTINF:1,\n/l{i}.ts\n"));
+        }
+        routes.insert("/live.m3u8".into(), (list.into_bytes(), "application/vnd.apple.mpegurl".into()));
+        let srv = serve_routes(routes, Behavior::default()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("live.ts");
+        let ctl = Ctl::new();
+        let finish = ctl.finish.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(1400)).await;
+            finish.cancel();
+        });
+        record(&srv.url("/live.m3u8"), &[], &dest, &ctl).await.unwrap();
+        // Read several times over, but each piece is kept once and in order.
+        let want: Vec<u8> = (0..5u8).flat_map(|i| vec![i; 1000]).collect();
+        assert_eq!(std::fs::read(&dest).unwrap(), want);
     }
 
     #[tokio::test(flavor = "multi_thread")]

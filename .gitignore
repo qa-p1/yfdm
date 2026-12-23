@@ -53,3 +53,10 @@ rust/target/
 build/
 __pycache__/
 *.pyc
+
+# Built packages
+/yfdm-*.deb
+/yfdm-*.AppImage
+/yfdm-*.tar.gz
+/yfdm-*.zip
+/yfdm-*.apk

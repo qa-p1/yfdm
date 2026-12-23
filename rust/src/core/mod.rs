@@ -4,6 +4,7 @@ pub mod js;
 pub mod mp4mux;
 pub mod names;
 pub mod net;
+pub mod page;
 pub mod progress;
 pub mod scan;
 pub mod segments;

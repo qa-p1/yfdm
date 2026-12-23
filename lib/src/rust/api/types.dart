@@ -112,6 +112,16 @@ class JobSpec {
   /// Join the parts (video + audio) into one file.
   final bool mux;
 
+  /// Leave the parts in the job's work folder (`part0`, `part1`...) and
+  /// report that folder as the path, for the app to finish the file itself.
+  final bool keepParts;
+
+  /// Connections per file.
+  final int connections;
+
+  /// Bytes per second for this job alone; 0 for no limit.
+  final BigInt speedLimit;
+
   const JobSpec({
     required this.id,
     required this.dir,
@@ -119,6 +129,9 @@ class JobSpec {
     required this.ext,
     required this.parts,
     required this.mux,
+    required this.keepParts,
+    required this.connections,
+    required this.speedLimit,
   });
 
   @override
@@ -128,7 +141,10 @@ class JobSpec {
       stem.hashCode ^
       ext.hashCode ^
       parts.hashCode ^
-      mux.hashCode;
+      mux.hashCode ^
+      keepParts.hashCode ^
+      connections.hashCode ^
+      speedLimit.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -140,7 +156,10 @@ class JobSpec {
           stem == other.stem &&
           ext == other.ext &&
           parts == other.parts &&
-          mux == other.mux;
+          mux == other.mux &&
+          keepParts == other.keepParts &&
+          connections == other.connections &&
+          speedLimit == other.speedLimit;
 }
 
 enum JobState { queued, running, paused, merging, done, failed, cancelled }
@@ -234,6 +253,12 @@ class PartSpec {
   final String? initUrl;
   final List<String> segmentUrls;
 
+  /// Nice to have (subtitles, a cover): the job goes on without it.
+  final bool optional;
+
+  /// Keep recording a live stream until it ends or `job_finish`.
+  final bool live;
+
   const PartSpec({
     required this.kind,
     required this.url,
@@ -242,6 +267,8 @@ class PartSpec {
     required this.ext,
     this.initUrl,
     required this.segmentUrls,
+    required this.optional,
+    required this.live,
   });
 
   @override
@@ -252,7 +279,9 @@ class PartSpec {
       sizeHint.hashCode ^
       ext.hashCode ^
       initUrl.hashCode ^
-      segmentUrls.hashCode;
+      segmentUrls.hashCode ^
+      optional.hashCode ^
+      live.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -265,7 +294,9 @@ class PartSpec {
           sizeHint == other.sizeHint &&
           ext == other.ext &&
           initUrl == other.initUrl &&
-          segmentUrls == other.segmentUrls;
+          segmentUrls == other.segmentUrls &&
+          optional == other.optional &&
+          live == other.live;
 }
 
 class StreamVariant {

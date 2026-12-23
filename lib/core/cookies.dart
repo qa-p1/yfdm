@@ -69,6 +69,18 @@ class SignIns {
     return fresh.length;
   }
 
+  /// The sites with a sign-in, by name.
+  List<String> get sites =>
+      {for (final c in _read()) _site(c.domain.replaceFirst('.', ''))}.toList()
+        ..sort();
+
+  void forgetSite(String site) {
+    final keep = _read()
+        .where((c) => _site(c.domain.replaceFirst('.', '')) != site)
+        .toList();
+    keep.isEmpty ? file.deleteSync() : _write(keep);
+  }
+
   void forget() {
     if (file.existsSync()) file.deleteSync();
     browser = null;

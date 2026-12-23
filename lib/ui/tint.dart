@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'kit.dart' show artworkImage;
+import 'artwork.dart' show artworkImage;
 
 /// The dominant, lively colour of an artwork, so each download carries its
 /// own tint. Cached per URL; computed from a tiny decode.

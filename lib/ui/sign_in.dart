@@ -1,49 +1,91 @@
+/// Getting signed in where a site asks for it.
+library;
+
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:yf_kit/yf_kit.dart';
 
-import '../app/theme.dart';
+import '../app/core.dart';
 import '../core/cookies.dart';
 import '../core/extractor.dart';
-import '../core/prefs.dart';
 import '../core/resolver.dart';
-import 'icons.dart';
-import 'kit.dart';
 
 /// Ask the user to sign in to the site behind `url`. Returns true once yfdm
 /// has a sign-in to try with.
-Future<bool> signInFor(
-  BuildContext context,
-  String url, {
-  required SignIns signIns,
-  required Prefs prefs,
-}) async {
+Future<bool> signInFor(BuildContext context, String url) async {
+  final core = context.core;
   if (SignIns.inAppBrowser) {
-    final ok = await Navigator.of(context).push<bool>(
+    final ok = await Navigator.of(context, rootNavigator: true).push<bool>(
       MaterialPageRoute(
         fullscreenDialog: true,
-        builder: (_) => _SignInPage(url: url, signIns: signIns),
+        builder: (_) => _SignInPage(url: url),
       ),
     );
-    if (ok == true) Extractor.instance.cookieFile = signIns.cookieFile;
-    return ok == true;
+    if (ok ?? false) Extractor.instance.cookieFile = core.signIns.cookieFile;
+    return ok ?? false;
   }
-  final browser = await showDialog<String>(
-    context: context,
-    builder: (_) => _BrowserPicker(host: hostLabel(url)),
+  final browser = await showYfSheet<String>(
+    context,
+    builder: (_) => BrowserPicker(host: hostLabel(url)),
   );
   if (browser == null) return false;
-  prefs.setBrowser(browser);
-  signIns.browser = browser;
-  Extractor.instance.browser = browser;
+  useBrowser(core, browser);
   return true;
 }
 
+void useBrowser(YfdmCore core, String? browser) {
+  core.settings.browser = browser;
+  core.signIns.browser = browser;
+  Extractor.instance.browser = browser;
+}
+
+final browsers = [
+  ('firefox', 'Firefox'),
+  ('chrome', 'Chrome'),
+  ('edge', 'Edge'),
+  ('brave', 'Brave'),
+  if (Platform.isMacOS) ('safari', 'Safari'),
+  ('opera', 'Opera'),
+  ('vivaldi', 'Vivaldi'),
+  if (Platform.isLinux) ('chromium', 'Chromium'),
+];
+
+class BrowserPicker extends StatelessWidget {
+  const BrowserPicker({super.key, this.host});
+  final String? host;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.yf;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: YfSpace.m,
+      children: [
+        Text(
+          'Which browser are you signed in with?',
+          style: YfType.heading.copyWith(color: c.ink),
+        ),
+        Text(
+          'yfdm reads that browser\'s sign-in for ${host == null ? 'the sites you download from' : '$host and similar sites'}. Firefox works best. Chrome and Edge often refuse, on Windows most of all, and must be closed first.',
+          style: YfType.body.copyWith(color: c.inkSoft),
+        ),
+        YfChips<String>(
+          inCard: true,
+          choices: [for (final (id, name) in browsers) YfChoice(id, name)],
+          value: context.core.settings.browser,
+          onChanged: (id) => Navigator.of(context).pop(id),
+        ),
+      ],
+    );
+  }
+}
+
 class _SignInPage extends StatefulWidget {
-  const _SignInPage({required this.url, required this.signIns});
+  const _SignInPage({required this.url});
   final String url;
-  final SignIns signIns;
 
   @override
   State<_SignInPage> createState() => _SignInPageState();
@@ -61,7 +103,9 @@ class _SignInPageState extends State<_SignInPage> {
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
         NavigationDelegate(
-          onProgress: (p) => setState(() => _progress = p / 100),
+          onProgress: (p) {
+            if (mounted) setState(() => _progress = p / 100);
+          },
         ),
       )
       ..loadRequest(Uri.parse(widget.url));
@@ -69,16 +113,22 @@ class _SignInPageState extends State<_SignInPage> {
 
   Future<void> _done() async {
     setState(() => _saving = true);
-    final n = await widget.signIns.captureFrom(widget.url).catchError((_) => 0);
+    final n = await context.core.signIns
+        .captureFrom(widget.url)
+        .catchError((_) => 0);
     if (!mounted) return;
-    Navigator.of(context).pop(n > 0);
+    if (n == 0) {
+      setState(() => _saving = false);
+      showYfToast(context, 'No sign-in found yet');
+      return;
+    }
+    Navigator.of(context).pop(true);
   }
 
   @override
   Widget build(BuildContext context) {
-    final p = context.p;
+    final c = context.yf;
     return Scaffold(
-      backgroundColor: p.surface,
       body: SafeArea(
         bottom: false,
         child: Column(
@@ -86,128 +136,45 @@ class _SignInPageState extends State<_SignInPage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
               child: Row(
+                spacing: YfSpace.m,
                 children: [
-                  RoundIconButton(
-                    icon: PhosphorIconsRegular.x,
-                    tooltip: 'Close',
+                  YfIconButton(
+                    icon: Ph.x,
+                    label: 'Close',
                     onTap: () => Navigator.of(context).pop(false),
                   ),
-                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
                           'Sign in, then tap Done',
-                          style: Type.bodyStrong.copyWith(color: p.ink),
+                          style: YfType.strong.copyWith(color: c.ink),
                         ),
                         Text(
                           hostLabel(widget.url),
-                          style: Type.caption.copyWith(color: p.inkSoft),
+                          style: YfType.caption.copyWith(color: c.inkSoft),
                         ),
                       ],
                     ),
                   ),
-                  Press(
+                  YfQuietButton(
+                    label: _saving ? 'Saving' : 'Done',
+                    onPage: true,
+                    expand: false,
                     onTap: _saving ? null : _done,
-                    radius: 14,
-                    color: p.accent,
-                    semanticLabel: 'Done',
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 11,
-                      ),
-                      child: Text(
-                        _saving ? 'Saving' : 'Done',
-                        style: Type.bodyStrong.copyWith(color: p.onAccent),
-                      ),
-                    ),
                   ),
                 ],
               ),
             ),
-            AnimatedOpacity(
-              opacity: _progress < 1 ? 1 : 0,
-              duration: const Duration(milliseconds: 300),
-              child: LinearProgressIndicator(
-                value: _progress,
-                minHeight: 2,
-                color: p.accent,
-                backgroundColor: Colors.transparent,
-              ),
+            SizedBox(
+              height: 2,
+              child: _progress < 1
+                  ? LinearProgressIndicator(value: _progress)
+                  : null,
             ),
             Expanded(child: WebViewWidget(controller: _web)),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _BrowserPicker extends StatelessWidget {
-  const _BrowserPicker({required this.host});
-  final String host;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.p;
-    final browsers = [
-      ('firefox', 'Firefox'),
-      ('chrome', 'Chrome'),
-      ('edge', 'Edge'),
-      ('brave', 'Brave'),
-      if (Platform.isMacOS) ('safari', 'Safari'),
-      ('opera', 'Opera'),
-      ('vivaldi', 'Vivaldi'),
-      if (Platform.isLinux) ('chromium', 'Chromium'),
-    ];
-    return Dialog(
-      backgroundColor: p.surface,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
-        child: Padding(
-          padding: const EdgeInsets.all(22),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Which browser are you signed in with?',
-                style: Type.title.copyWith(color: p.ink),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'yfdm uses that browser\'s sign-in for $host and similar sites. Close the browser first if it\'s Chrome or Edge.',
-                style: Type.caption.copyWith(color: p.inkSoft),
-              ),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final (id, name) in browsers)
-                    Press(
-                      onTap: () => Navigator.of(context).pop(id),
-                      radius: 14,
-                      color: p.raised,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
-                        child: Text(
-                          name,
-                          style: Type.bodyStrong.copyWith(color: p.ink),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ],
-          ),
         ),
       ),
     );

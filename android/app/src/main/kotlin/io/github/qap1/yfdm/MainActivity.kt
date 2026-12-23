@@ -3,6 +3,7 @@ package io.github.qap1.yfdm
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.webkit.CookieManager
 import android.os.Build
@@ -39,10 +40,22 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "yfdm/background").setMethodCallHandler { call, result ->
-            if (call.method == "active") {
+        val background = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "yfdm/background")
+        DownloadService.onPause = { runOnUiThread { background.invokeMethod("pause", null) } }
+        background.setMethodCallHandler { call, result ->
+            if (call.method == "scan") {
+                // Galleries and players only see files the system knows about.
+                val files = (call.arguments as? List<*>)?.filterIsInstance<String>().orEmpty()
+                MediaScannerConnection.scanFile(applicationContext, files.toTypedArray(), null, null)
+                result.success(null)
+            } else if (call.method == "active") {
                 val count = call.argument<Int>("count") ?: 0
-                DownloadService.update(this, count, call.argument<String>("text") ?: "Downloading")
+                DownloadService.update(
+                    this, count,
+                    call.argument<String>("text") ?: "Downloading",
+                    call.argument<Int>("percent") ?: -1,
+                    call.argument<Boolean>("waiting") ?: false,
+                )
                 if (count > 0 && Build.VERSION.SDK_INT >= 33 &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                 ) {

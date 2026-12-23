@@ -1,6 +1,8 @@
 ; yfdm installer (Inno Setup). Built in CI: ISCC /DSrc=<Release dir> /DOut=<dir> installer.iss
 #define AppName "yfdm"
-#define AppVersion "1.0.0"
+#ifndef AppVersion
+  #define AppVersion "1.0.0"
+#endif
 
 [Setup]
 AppId={{6E1B7C7A-8C3E-4D1E-9F57-2F6A9E0D5A11}

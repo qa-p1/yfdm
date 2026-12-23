@@ -5,6 +5,8 @@
 list(APPEND FLUTTER_PLUGIN_LIST
   app_links_linux
   desktop_drop
+  ffmpeg_kit_flutter_new_audio
+  file_selector_linux
   serious_python_linux
   url_launcher_linux
 )
