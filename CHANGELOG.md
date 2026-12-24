@@ -1,5 +1,7 @@
 # Changelog
 
+What changed in each version of yfdm, newest first.
+
 ## 1.0.0
 
 The first release: everything yfdm does, on Android, iPhone, Windows, macOS and Linux.
