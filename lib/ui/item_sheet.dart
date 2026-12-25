@@ -17,10 +17,15 @@ import 'sign_in.dart';
 import 'speed.dart';
 import 'words.dart';
 
-void showItemSheet(BuildContext context, DownloadItem i) => showYfSheet<void>(
-  context,
-  builder: (_) => _ItemSheet(item: i, page: context),
-);
+/// A waiting download may start while its sheet is open, and its row is gone
+/// then. So the sheet works with what stays: the pages themselves.
+void showItemSheet(BuildContext context, DownloadItem i) {
+  final page = Navigator.of(context).context;
+  showYfSheet<void>(
+    context,
+    builder: (_) => _ItemSheet(item: i, page: page),
+  );
+}
 
 /// What the round button on a tile does.
 void primaryAction(BuildContext context, DownloadItem i) {

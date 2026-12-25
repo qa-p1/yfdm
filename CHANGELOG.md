@@ -2,6 +2,10 @@
 
 What changed in each version of yfdm, newest first.
 
+## Unreleased
+
+- The menu of a waiting download works also when the download starts while the menu is open.
+
 ## 1.0.0
 
 The first release: everything yfdm does, on Android, iPhone, Windows, macOS and Linux.
