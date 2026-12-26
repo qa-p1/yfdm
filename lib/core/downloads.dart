@@ -371,6 +371,7 @@ class Downloads extends ChangeNotifier {
   /// Links that are looked at before their turn, so that the next download
   /// starts the moment there is room for it.
   final _ahead = <String, ({Future<LinkResult?> result, DateTime at})>{};
+  bool _looking = false;
   Timer? _again;
   Hold? _lastHold;
   (int, String)? _configured;
@@ -654,14 +655,8 @@ class Downloads extends ChangeNotifier {
         return a.order.compareTo(b.order);
       });
     DateTime? next;
-    final behind = <DownloadItem>[];
     for (final i in waiting) {
-      if (!i.force && busy >= settings.atOnce) {
-        if (_held(i) || i._notBefore != null) continue;
-        behind.add(i);
-        if (behind.length == 2) break;
-        continue;
-      }
+      if (!i.force && busy >= settings.atOnce) continue;
       if (_held(i) || _stopping.contains(i.id)) continue;
       final at = i._notBefore;
       if (at != null && at.isAfter(now)) {
@@ -679,16 +674,34 @@ class Downloads extends ChangeNotifier {
             next.difference(now) + const Duration(milliseconds: 50),
             () => _pump(changed: false),
           );
-    behind.forEach(_lookAhead);
+    _lookAhead();
     if (changed) _changed();
   }
 
-  void _lookAhead(DownloadItem i) {
-    if (i.plan != null || i._stale || _ahead.containsKey(i.id)) return;
+  /// Gets one of the next two links ready while others download. Never while
+  /// a link that is up now is still being looked at: that one comes first.
+  void _lookAhead() {
+    if (_looking || items.any((i) => i.state == ItemState.preparing)) return;
+    final next =
+        items
+            .where((i) => i.state == ItemState.queued && i._notBefore == null)
+            .toList()
+          ..sort((a, b) => a.order.compareTo(b.order));
+    final i = next
+        .where((i) => !_held(i))
+        .take(2)
+        .where((i) => i.plan == null && !i._stale && !_ahead.containsKey(i.id))
+        .firstOrNull;
+    if (i == null) return;
+    _looking = true;
     _ahead[i.id] = (
       result: resolver
           .resolve(i.sourceUrl, limit: 10000)
-          .then<LinkResult?>((r) => r, onError: (_) => null),
+          .then<LinkResult?>((r) => r, onError: (_) => null)
+          .whenComplete(() {
+            _looking = false;
+            _lookAhead();
+          }),
       at: DateTime.now(),
     );
   }
@@ -769,6 +782,7 @@ class Downloads extends ChangeNotifier {
             speedLimit: i.speedLimit,
           );
           _changed();
+          _lookAhead();
         case final YtdlpPlan plan:
           await _runExtractor(i, plan, gone);
         case final LocalPlan plan:
@@ -806,6 +820,8 @@ class Downloads extends ChangeNotifier {
   /// Fill in an item from what its link turned out to be. False when the item
   /// itself is gone, because the link was a whole list.
   bool _take(DownloadItem i, LinkResult r) {
+    // Fresh addresses were refused as well: another way to the same video.
+    if (i._refreshes > 1) r = r.formats?.streams() ?? r;
     if (r.kind == LinkKind.playlist && r.entries.isNotEmpty) {
       _drop(i);
       addLinks(

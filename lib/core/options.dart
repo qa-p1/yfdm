@@ -18,6 +18,13 @@ class Fmt {
   String? get acodec => j['acodec'] as String?;
   int? get height => (j['height'] as num?)?.toInt();
   int? get width => (j['width'] as num?)?.toInt();
+
+  /// What people call the quality: the short side, also of upright video.
+  int? get side {
+    final h = height, w = width;
+    return h != null && w != null && w > 0 && w < h ? w : h;
+  }
+
   double get fps => (j['fps'] as num?)?.toDouble() ?? 0;
   double get tbr => (j['tbr'] as num?)?.toDouble() ?? 0;
   double get abr => (j['abr'] as num?)?.toDouble() ?? tbr;
@@ -89,6 +96,17 @@ class Fmt {
   bool get vIsHevc =>
       (vcodec ?? '').startsWith('hev') || (vcodec ?? '').startsWith('hvc');
   bool get vIsAv1 => (vcodec ?? '').startsWith('av01');
+
+  /// iPhone, iPad and Mac show no picture for these, only play the sound, and
+  /// Photos refuses them. Most plain files don't say what they are: those are
+  /// the ones made for every player.
+  bool get shows =>
+      !appleDevice ||
+      !hasVideo ||
+      (vcodec == null
+          ? ext != 'webm'
+          : !RegExp('^(vp|av0?1|theora|bytevc2|vvc)').hasMatch(vcodec!));
+
   bool get aIsAac => (acodec ?? '').startsWith('mp4a');
 
   PartData toPart() {
@@ -178,7 +196,11 @@ double _videoScore(Fmt f) {
       ? 2
       : 1;
   // Ordinary colours look right on every screen; HDR is there to be picked.
-  return (f.isHdr ? 0 : 1e7) + codec * 1e6 + f.fps * 1e3 + f.tbr;
+  return (f.shows ? 1e9 : 0) +
+      (f.isHdr ? 0 : 1e7) +
+      codec * 1e6 +
+      f.fps * 1e3 +
+      f.tbr;
 }
 
 double _audioScore(Fmt f) {
@@ -188,7 +210,7 @@ double _audioScore(Fmt f) {
   return original * 1e7 - dub * 1e7 + (f.aIsAac ? 1e6 : 0) + f.abr;
 }
 
-/// iPhone and Mac play HEVC natively but not every AV1 or VP9 file.
+/// iPhone and Mac play H.264 and HEVC, but no VP9 and rarely AV1.
 bool appleDevice = Platform.isIOS || Platform.isMacOS;
 
 /// One way to get a height: a codec, a frame rate and a colour range.
@@ -226,7 +248,8 @@ class SoundTrack {
 /// Everything a site offers for one video, and how to get any mix of it.
 class MediaFormats {
   MediaFormats(Map<String, Object?> info)
-    : page = '${info['webpage_url'] ?? ''}',
+    : _info = info,
+      page = '${info['webpage_url'] ?? ''}',
       duration = (info['duration'] as num?)?.toDouble(),
       live = info['is_live'] == true,
       all = (info['formats'] as List? ?? [])
@@ -247,17 +270,56 @@ class MediaFormats {
     ]..sort((a, b) => _audioScore(b.best).compareTo(_audioScore(a.best)));
   }
 
+  final Map<String, Object?> _info;
   final String page;
   final double? duration;
   final bool live;
   final List<Fmt> all;
   late final List<SoundTrack> sounds;
 
-  /// Heights on offer, highest first.
-  late final List<int> rungs = {
-    for (final f in all)
-      if (f.hasVideo && f.height != null) rungFor(f.height!),
+  static List<int> _heights(Iterable<Fmt> fs) => {
+    for (final f in fs)
+      if (f.hasVideo && f.side != null) rungFor(f.side!),
   }.toList()..sort((a, b) => b.compareTo(a));
+
+  /// With sound of its own or from beside it, or of a video that has none.
+  bool _complete(Fmt f) =>
+      f.hasAudio || sounds.isNotEmpty || !all.any((f) => f.hasAudio);
+
+  /// Heights on offer, highest first.
+  late final List<int> rungs = _heights(all);
+  late final List<int> _shownRungs = _heights(
+    all.where((f) => f.shows && _complete(f)),
+  );
+
+  /// A whole file of unknown height, when it beats the heights that are known.
+  Fmt? get plain {
+    final list =
+        all
+            .where(
+              (f) =>
+                  f.hasVideo &&
+                  f.side == null &&
+                  f.shows &&
+                  (f.hasAudio || !all.any((f) => f.hasAudio)),
+            )
+            .toList()
+          ..sort((a, b) => b.tbr.compareTo(a.tbr));
+    if (list.isEmpty) return null;
+    final better = _shownRungs.isEmpty || _shownRungs.first < rungs.first;
+    return better ? list.first : null;
+  }
+
+  /// The same video as streams only. Sites guard those less than whole files.
+  LinkResult? streams() {
+    final list = [
+      for (final f in all)
+        if (f.isHls) f.j,
+    ];
+    if (list.isEmpty) return null;
+    final r = buildMediaResult({..._info, 'formats': list});
+    return r.hasMedia ? r : null;
+  }
 
   /// Different ways to get this height, the best choice for most people first.
   List<VideoPick> picks(int rung, {bool silentOnly = false}) {
@@ -268,11 +330,11 @@ class MediaFormats {
         (f.hasAudio && f.isMp4Family ? 5e5 : 0) -
         (f.engineCanFetch ? 0 : 1e8);
     for (final f in all) {
-      if (!f.hasVideo || f.height == null || rungFor(f.height!) != rung) {
+      if (!f.hasVideo || f.side == null || rungFor(f.side!) != rung) {
         continue;
       }
       if (f.hasAudio && silentOnly) continue;
-      if (!f.hasAudio && !silentOnly && sounds.isEmpty) continue;
+      if (!silentOnly && !_complete(f)) continue;
       final id = VideoPick(f).id;
       final old = best[id];
       if (old == null || score(f) > score(old)) best[id] = f;
@@ -306,12 +368,18 @@ class MediaFormats {
         ? f.sizeFor(duration)
         : _sum(f.sizeFor(duration), a.sizeFor(duration));
     return Choice(
-      key: ['v:$rung', ?pick, if (lang != null) '@$lang'].join(':'),
+      key: [
+        'v:$rung',
+        // By height alone nobody gets one without a picture.
+        ?pick ?? (f.shows ? null : p.id),
+        if (lang != null) '@$lang',
+      ].join(':'),
       kind: ChoiceKind.video,
       label: qualityLabel(rung),
       detail: _detail('MP4', p.codec, f.fps, hdr: f.isHdr),
       size: size,
       height: rung,
+      shows: f.shows,
       plan: _plan([f, ?a], ext: 'mp4'),
     );
   }
@@ -321,12 +389,13 @@ class MediaFormats {
     if (list.isEmpty) return null;
     final p = list.firstWhere((x) => x.id == pick, orElse: () => list.first);
     return Choice(
-      key: ['vo:$rung', ?pick].join(':'),
+      key: ['vo:$rung', ?pick ?? (p.f.shows ? null : p.id)].join(':'),
       kind: ChoiceKind.videoOnly,
       label: qualityLabel(rung),
       detail: _detail('MP4', p.codec, p.f.fps, hdr: p.f.isHdr),
       size: p.f.sizeFor(duration),
       height: rung,
+      shows: p.f.shows,
       plan: _plan([p.f], ext: 'mp4'),
     );
   }
@@ -392,26 +461,19 @@ LinkResult buildMediaResult(Map<String, Object?> info) {
   final video = [for (final r in m.rungs) ?m.video(r)];
   final silent = [for (final r in m.rungs) ?m.silent(r)];
 
-  // Formats without a known height, such as one plain file.
-  if (video.isEmpty) {
-    final unknown =
-        m.all
-            .where((f) => f.hasVideo && f.hasAudio && f.height == null)
-            .toList()
-          ..sort((a, b) => b.tbr.compareTo(a.tbr));
-    if (unknown.isNotEmpty) {
-      final f = unknown.first;
-      video.add(
-        Choice(
-          key: 'v:best',
-          kind: ChoiceKind.video,
-          label: 'Best',
-          detail: 'MP4',
-          size: f.sizeFor(m.duration),
-          plan: m._plan([f], ext: 'mp4'),
-        ),
-      );
-    }
+  final plain = m.plain;
+  if (plain != null) {
+    video.insert(
+      0,
+      Choice(
+        key: 'v:best',
+        kind: ChoiceKind.video,
+        label: 'Best',
+        detail: 'MP4',
+        size: plain.sizeFor(m.duration),
+        plan: m._plan([plain], ext: 'mp4'),
+      ),
+    );
   }
   final audio = [?m.audio()];
 
@@ -499,15 +561,22 @@ Choice? choiceByKey(
   final pick = bits.length > 2 && !bits[2].startsWith('@') ? bits[2] : null;
   if (kind == ChoiceKind.video || kind == ChoiceKind.videoOnly) {
     final list = kind == ChoiceKind.video ? r.video : r.videoOnly;
-    final near =
-        list.where((c) => (c.height ?? 0) <= want).firstOrNull ??
-        list.lastOrNull;
+    final near = nearest(list, want, any: pick != null);
     if (near?.height == null || m == null) return near;
     return kind == ChoiceKind.video
         ? m.video(near!.height!, pick: pick, lang: lang)
         : m.silent(near!.height!, pick: pick);
   }
   return null;
+}
+
+/// The video at or below a height, else the lowest there is. One that this
+/// device shows, as long as there is any, or [any] of them.
+Choice? nearest(List<Choice> list, int height, {bool any = false}) {
+  final shown = list.where((c) => c.shows).toList();
+  if (shown.isNotEmpty && !any) list = shown;
+  return list.where((c) => (c.height ?? 0) <= height).firstOrNull ??
+      list.lastOrNull;
 }
 
 int? _sum(int? a, int? b) => (a == null || b == null) ? null : a + b;

@@ -15,6 +15,14 @@ Faster downloads, a lighter app and many new things to do. The look is the same.
 - The next links in the queue are read before it is their turn.
 - Progress redraws only what changed, start-up steps run side by side, and cover pictures are kept on the device.
 
+**Fixed**
+- YouTube links no longer stop at "Getting the link ready". The part that reads YouTube's player never finished its work, so every link started over; now it does, and keeps the result for the links after it.
+- iPhone, iPad and Mac get a video they can show. Some sites send their sharpest copy in a format (VP9 or AV1) that only plays its sound there. Those can still be picked, and say so.
+- Save to Photos on iPhone asks only to add, and says why when a file isn't taken.
+- When a site refuses a fresh address twice, the same video is fetched as a stream.
+- Upright videos are named by their short side: 1080p is 1080 wide.
+- Videos that have no sound at all download again.
+
 **New for links**
 - Type words instead of a link to search YouTube.
 - Numbered links: `photo[01-20].jpg` brings in twenty files.

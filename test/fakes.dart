@@ -178,6 +178,9 @@ class FakeResolver extends Resolver {
   final Map<String, LinkResult> results;
   final asked = <String>[];
 
+  /// Holds the answer for a link back.
+  final gates = <String, Completer<void>>{};
+
   /// Links that had to be looked at anew.
   final anew = <String>[];
   @override
@@ -189,6 +192,7 @@ class FakeResolver extends Resolver {
   }) async {
     asked.add(url);
     if (fresh) anew.add(url);
+    await gates[url]?.future;
     return results[url] ??
         LinkResult(
           url: url,

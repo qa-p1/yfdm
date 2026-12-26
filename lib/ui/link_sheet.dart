@@ -10,6 +10,7 @@ import 'package:yf_kit/yf_kit.dart';
 
 import '../app/core.dart';
 import '../core/models.dart';
+import '../core/options.dart';
 import '../core/recipe.dart';
 import '../core/resolver.dart';
 import 'artwork.dart';
@@ -129,10 +130,8 @@ class _LinkSheetState extends State<LinkSheet> {
         _tab = s.audio && tabs.contains(_Tab.audio) ? _Tab.audio : tabs.first;
       }
       final want = s.height == 0 ? 99999 : s.height;
-      Choice? near(List<Choice> l) =>
-          l.where((c) => (c.height ?? 0) <= want).firstOrNull ?? l.lastOrNull;
-      _video = near(r.video);
-      _silent = near(r.videoOnly);
+      _video = nearest(r.video, want);
+      _silent = nearest(r.videoOnly, want);
       // Of a search one or two are wanted, of a playlist mostly all.
       if (r.kind == LinkKind.playlist && _words == null) {
         _ticked
@@ -377,6 +376,12 @@ class _LinkSheetState extends State<LinkSheet> {
                           ? _ticked.remove(i)
                           : _ticked.add(i),
                     ),
+                  ),
+                if (choice != null && !choice.shows)
+                  const _Note(
+                    Ph.info,
+                    'This device can\'t show this kind of video or keep it in '
+                    'Photos. An app like VLC plays it.',
                   ),
                 if (choice != null && !nothing) ...[
                   if (r.isLive ||

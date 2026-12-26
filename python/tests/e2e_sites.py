@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -100,6 +101,28 @@ def plan(info, want):
     return None
 
 
+def solve_youtube(svc):
+    """YouTube turns data centres away, but its player is there for everyone:
+    solve the one it uses today, first as it comes and then as it was kept."""
+    from yt_dlp.extractor.youtube.jsc.provider import JsChallengeRequest, JsChallengeType, NChallengeInput
+    with svc._ydl(None, None, None) as ydl:
+        ie = ydl.get_info_extractor('Youtube')
+        ie.initialize()
+        page = ie._download_webpage('https://www.youtube.com/iframe_api', None)
+        player = 'https://www.youtube.com/s/player/%s/player_ias.vflset/en_US/base.js' % re.search(r'player\\?/([0-9a-f]{8})', page)[1]
+        times = []
+        for word in ('ZdZIqFPQK-Ty8wId', 'eRsGyueVLvQ0Tz9a'):
+            t = time.time()
+            asked = JsChallengeRequest(JsChallengeType.N, NChallengeInput(player, [word]))
+            done = [r.output.results for _, r in ie._jsc_director.bulk_solve([asked])]
+            if not done or done[0].get(word, word) == word:
+                return 'unsolved', player
+            times.append(f'{time.time() - t:.1f}s')
+        if len(yfdm_service._players(svc.data_dir)) != 1:
+            return 'not kept', player
+        return 'ok', f"{', then '.join(times)}, player {player.split('/')[5]}"
+
+
 def ffprobe(path):
     r = subprocess.run(['ffprobe', '-v', 'error', '-show_streams', '-show_format', '-of', 'json', path], capture_output=True, text=True)
     if r.returncode:
@@ -112,6 +135,13 @@ def main():
     svc = yfdm_service.Service(os.path.join(OUT, '.data'))
     yfdm_service._local.bridge = CliBridge()
     rows = []
+    t0 = time.time()
+    try:
+        status, detail = solve_youtube(svc)
+    except Exception as e:  # noqa: BLE001
+        status, detail = 'fail', str(e)[:160]
+    rows.append(("YouTube's script", status, detail, time.time() - t0))
+    print(f'{rows[0][0]:16} {status:16} {detail}', flush=True)
     for i, (name, url, want) in enumerate(SITES):
         t0 = time.time()
         status, detail = 'fail', ''
@@ -151,10 +181,14 @@ def main():
             fh.write('| Site | Result | Detail | Time |\n|---|---|---|---|\n')
             for n, s, d, t in rows:
                 fh.write(f'| {n} | {s} | {d} | {t:.1f}s |\n')
+    missed = [r for r in rows if r[1] != 'ok']
+    if missed and os.environ.get('GITHUB_ACTIONS'):
+        # A green tick alone would read as if all of them worked.
+        print('::warning::Not checked or not working from here: ' + ', '.join(f'{r[0]} ({r[1]})' for r in missed))
     # Sites that block datacenter IPs (YouTube's bot check, logins) can't be the bar
-    # here; these must work: a stream, an audio site, a clip, a direct file.
+    # here; these must work: solving YouTube's player, a stream, an audio site, a clip, a direct file.
     # (Joining video + audio is checked separately by tool/join_check.sh.)
-    core = [r for r in rows if r[0] in ('TED (HLS)', 'SoundCloud', 'Twitch clip', 'Direct file')]
+    core = [r for r in rows if r[0] in ("YouTube's script", 'TED (HLS)', 'SoundCloud', 'Twitch clip', 'Direct file')]
     sys.exit(0 if all(r[1] == 'ok' for r in core) else 1)
 
 

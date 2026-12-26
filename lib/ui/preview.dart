@@ -44,6 +44,9 @@ class Preview extends StatefulWidget {
 class _PreviewState extends State<Preview> {
   VideoPlayerController? _player;
   bool _broken = false;
+
+  /// The format's name when only the sound of this video would play.
+  String? _unseen;
   bool _controls = true;
   Timer? _hide;
   double _speed = 1;
@@ -59,6 +62,15 @@ class _PreviewState extends State<Preview> {
   }
 
   Future<void> _open() async {
+    final format = await unseen(context, widget.item);
+    if (!mounted) return;
+    if (format != null) {
+      setState(() {
+        _unseen = format;
+        _broken = true;
+      });
+      return;
+    }
     final c = VideoPlayerController.file(File(widget.item.path!));
     try {
       await c.initialize();
@@ -225,7 +237,11 @@ class _PreviewState extends State<Preview> {
   Widget _sorry(BuildContext context) => YfEmpty(
     icon: Ph.filmStrip,
     title: 'yfdm can\'t play this one',
-    detail: 'Another app on this device probably can.',
+    detail: _unseen == null
+        ? 'Another app on this device probably can.'
+        : 'It is a $_unseen video, and this device has no picture for those. '
+              'Download it again to get one that plays everywhere, or open '
+              'this one in an app like VLC.',
     action: YfQuietButton(
       label: 'Open in another app',
       icon: Ph.arrowSquareOut,

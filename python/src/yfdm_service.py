@@ -169,6 +169,30 @@ def _clean(text: str) -> str:
 
 _JCP_REGISTERED = False
 
+# Where the solved form of YouTube's player is kept, inside yt-dlp's cache.
+PLAYERS = 'yfdm-players'
+
+# Links of a playlist all need the same player. One prepares it, the others wait
+# and use what it made.
+_SOLVING = threading.Lock()
+
+
+def _players(data_dir: str) -> list[str]:
+    """Prepared players, newest first."""
+    try:
+        root = os.path.join(data_dir, 'cache', PLAYERS)
+        return sorted((e.path for e in os.scandir(root)), key=os.path.getmtime, reverse=True)
+    except OSError:
+        return []
+
+
+def _drop(paths: list[str]) -> None:
+    for path in paths:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
 
 def register_js_provider() -> bool:
     """Teach yt-dlp to run its JS challenge solver through the app."""
@@ -187,6 +211,28 @@ def register_js_provider() -> bool:
         JS_RUNTIME_NAME = 'yfdm-quickjs'
         PROVIDER_VERSION = '1.0.0'
         BUG_REPORT_LOCATION = 'https://github.com/qa-p1/yfdm/issues'
+        # Reading the player takes seconds, on a phone many. It stays the same
+        # for days, so that is done once for all links.
+        _CACHE_SECTION = PLAYERS
+        _ENABLE_PREPROCESSED_PLAYER_CACHE = True
+
+        def _real_bulk_solve(self, requests, /):
+            root = self.ie.get_param('cachedir')
+            kept = lambda: _players(os.path.dirname(root)) if root else []  # noqa: E731
+            with _SOLVING:
+                try:
+                    solved = list(super()._real_bulk_solve(requests))
+                    good = not any(r.error for r in solved)
+                except Exception:
+                    if not kept():
+                        raise
+                    good = False
+                if not good and kept():
+                    # Kept by another version of the solver, or half written.
+                    _drop(kept())
+                    solved = list(super()._real_bulk_solve(requests))
+                _drop(kept()[4:])
+            yield from solved
 
         @property
         def runtime_info(self):
@@ -327,8 +373,12 @@ class Service:
     def dispatch(self, msg: dict, bridge: Bridge):
         op = msg.get('op')
         if op == 'probe':
-            return self.probe(str(msg['url']), cookies=msg.get('cookies'), browser=msg.get('browser'),
-                              proxy=msg.get('proxy'), limit=msg.get('limit'))
+            url = str(msg['url'])
+            who = {k: msg.get(k) for k in ('cookies', 'browser', 'proxy')}
+            out = self.probe(url, limit=msg.get('limit'), **who)
+            if url.startswith('ytsearch') and out.get('entries'):
+                self._get_ready(bridge, out['entries'][0]['url'], who)
+            return out
         if op == 'download':
             return self.download(msg, bridge)
         if op == 'cancel':
@@ -430,6 +480,22 @@ class Service:
             out['more'] = len(out['entries']) > limit
             out['entries'] = out['entries'][:limit]
         return out
+
+    def _get_ready(self, bridge: Bridge, url: str, who: dict) -> None:
+        """After a search a download is likely: prepare YouTube's player while
+        the results are being read, unless that was done lately."""
+        newest = next(iter(_players(self.data_dir)), None)
+        if newest and time.time() - os.path.getmtime(newest) < 86400:
+            return
+
+        def work():
+            _local.bridge = bridge
+            try:
+                self.probe(url, **who)
+            except Exception:  # noqa: BLE001 - only a head start
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
 
     # -- downloading (fallback for protocols the app engine does not speak) --
 

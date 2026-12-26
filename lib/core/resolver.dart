@@ -183,6 +183,11 @@ class Resolver {
     }
   }
 
+  /// The extractor's answer.
+  @protected
+  Future<Map<String, Object?>> ask(String url, int? limit) =>
+      Extractor.instance.probe(url, limit: limit);
+
   /// The work behind [resolve], without its memory.
   @protected
   Future<LinkResult> look(
@@ -197,9 +202,7 @@ class Resolver {
               .linkProbe(url: url)
               .then<rt.LinkProbe?>((v) => v, onError: (_) => null);
     final pyFuture = useExtractor
-        ? Extractor.instance
-              .probe(url, limit: limit)
-              .then<Object>((v) => v, onError: (Object e) => e)
+        ? ask(url, limit).then<Object>((v) => v, onError: (Object e) => e)
         : Future<Object>.value(ExtractorError('offline', 'off'));
 
     final probe = await rustFuture;
@@ -238,8 +241,10 @@ class Resolver {
             more: py['more'] == true,
           );
         case 'redirect':
+          // Not through [resolve]: a link that leads back to itself would wait
+          // for its own answer.
           if (depth < 3) {
-            return resolve(
+            return look(
               '${py['target']}',
               depth: depth + 1,
               limit: limit,

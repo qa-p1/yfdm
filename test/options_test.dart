@@ -201,6 +201,105 @@ void main() {
     expect(parts.map((p) => p.role), [PartRole.video, PartRole.audio]);
   });
 
+  group('on an iPhone', () {
+    setUp(() => appleDevice = true);
+    tearDown(() => appleDevice = false);
+    List<String> urls(Choice c) => [
+      for (final p in (c.plan as EnginePlan).parts) p.url.split('/').last,
+    ];
+    final sound = f('a', 'm4a', v: 'none', a: 'mp4a.40.2');
+
+    test('nobody gets a video without a picture by asking for a height', () {
+      final r = buildMediaResult(youtube);
+      for (final key in ['v:99999', 'v:2160', 'v:1080', null]) {
+        final c = choiceByKey(r, key, ChoiceKind.video)!;
+        expect(urls(c), ['137', '140'], reason: key);
+        expect(c.shows, isTrue);
+      }
+      expect(choiceByKey(r, 'vo:2160', ChoiceKind.videoOnly)!.label, '1080p');
+      // Picked by hand they are still there, say so, and are found again.
+      expect(r.video.first.label, '4K');
+      expect(r.video.first.shows, isFalse);
+      final again = choiceByKey(r, r.video.first.key, ChoiceKind.video)!;
+      expect(urls(again), ['401', '140']);
+      expect(r.formats!.video(1080, pick: 'VP9')!.shows, isFalse);
+    });
+
+    test('Instagram: a plain file beats a sharper VP9 one', () {
+      final r = buildMediaResult({
+        'webpage_url': 'https://i.example/1',
+        'formats': [
+          f('dash-1', 'mp4', v: 'vp09.00.31', a: 'none', h: 1920),
+          f('dash-2', 'mp4', v: 'vp09.00.30', a: 'none', h: 1280),
+          sound,
+          f('0', 'mp4', tbr: 0),
+        ],
+      });
+      expect(r.video.first.label, 'Best');
+      for (final key in ['v:1080', 'v:99999', null]) {
+        expect(urls(choiceByKey(r, key, ChoiceKind.video)!), ['0']);
+      }
+    });
+
+    test('a VP9 stream in H.264 company is left alone', () {
+      final r = buildMediaResult({
+        'formats': [
+          f('v9', 'mp4', v: 'vp09.00', a: 'none', h: 1080, tbr: 9000, fps: 60),
+          f('avc', 'mp4', v: 'avc1.64', a: 'none', h: 1080, tbr: 900),
+          sound,
+        ],
+      });
+      expect(urls(r.video.single), ['avc', 'a']);
+    });
+
+    test('with nothing else, VP9 is offered with a warning', () {
+      final r = buildMediaResult({
+        'formats': [f('v9', 'webm', v: 'vp9', a: 'none', h: 1080), sound],
+      });
+      expect(r.video.single.shows, isFalse);
+    });
+  });
+
+  test('a video without any sound is a video all the same', () {
+    final r = buildMediaResult({
+      'formats': [
+        f('dash', 'mp4', v: 'avc1.64', a: 'none', h: 720),
+        f('0', 'mp4', a: 'none'),
+      ],
+    });
+    final parts = (r.video.single.plan as EnginePlan).parts;
+    expect(parts.single.url, endsWith('/dash'));
+    expect(r.video.single.label, '720p');
+  });
+
+  test('upright video is named by its short side', () {
+    final r = buildMediaResult({
+      'formats': [
+        {...f('x', 'mp4', v: 'avc1', a: 'mp4a', h: 1920), 'width': 1080},
+        {...f('y', 'mp4', v: 'avc1', a: 'mp4a', h: 1280), 'width': 720},
+      ],
+    });
+    expect(r.video.map((c) => c.label), ['1080p', '720p']);
+  });
+
+  test('streams stand in for refused files', () {
+    final r = buildMediaResult({
+      ...youtube,
+      'formats': [
+        ...youtube['formats'] as List,
+        f('270', 'mp4', v: 'avc1', a: 'none', h: 1080, proto: 'm3u8_native'),
+        f('234', 'mp4', v: 'none', proto: 'm3u8_native'),
+      ],
+    });
+    final s = r.formats!.streams()!;
+    expect(s.title, 'Harbour at dawn');
+    expect((s.video.single.plan as EnginePlan).parts.map((p) => p.url), [
+      'https://cdn.example/270',
+      'https://cdn.example/234',
+    ]);
+    expect(buildMediaResult(youtube).formats!.streams(), isNull);
+  });
+
   test('a list saved by the first version still loads', () {
     final old = Plan.fromJson({
       'type': 'ytdlp',

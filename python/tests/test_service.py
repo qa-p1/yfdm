@@ -5,6 +5,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import zipfile
 
@@ -47,6 +48,65 @@ class ServiceTest(unittest.TestCase):
         from yt_dlp.extractor.youtube.jsc.provider import _jsc_providers
         names = [p.PROVIDER_NAME for p in _jsc_providers.value.values()]
         self.assertIn('yfdm', names)
+
+    def _solver(self, answer):
+        """The provider with a player and an engine that [answer] stands for."""
+        from yt_dlp.extractor.youtube.jsc.provider import (
+            JsChallengeRequest, JsChallengeType, NChallengeInput, _jsc_providers)
+        svc = yfdm_service.Service(tempfile.mkdtemp())
+        seen = []
+
+        class Bridge:
+            def ask(self, op, timeout=0, script=''):
+                seen.append('new' if '"type": "player"' in script or '"type":"player"' in script else 'kept')
+                return json.dumps(answer(seen))
+
+        ie = svc._ydl(None, None, None).__enter__().get_info_extractor('Youtube')
+        ie._load_player = lambda *a, **k: 'var player;'
+        cls = next(p for p in _jsc_providers.value.values() if p.PROVIDER_NAME == 'yfdm')
+
+        def solve():
+            yfdm_service._local.bridge = Bridge()
+            from yt_dlp.extractor.youtube.pot._director import YoutubeIEContentProviderLogger
+            jcp = cls(ie, YoutubeIEContentProviderLogger(ie, 'test'), {})
+            asked = JsChallengeRequest(JsChallengeType.N, NChallengeInput('https://x.example/s/player/12345678/base.js', ['abc']))
+            return [r.response.output.results for r in jcp._real_bulk_solve([asked])]
+        return svc, seen, solve
+
+    GOOD = {'type': 'result', 'preprocessed_player': 'ready', 'responses': [{'type': 'result', 'data': {'abc': 'cba'}}]}
+
+    def test_links_at_once_prepare_the_player_once(self):
+        def slow(seen):
+            time.sleep(0.1)
+            return self.GOOD
+        svc, seen, solve = self._solver(slow)
+        out = []
+        ts = [threading.Thread(target=lambda: out.append(solve())) for _ in range(3)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(out, [[{'abc': 'cba'}]] * 3)
+        self.assertEqual(seen, ['new', 'kept', 'kept'])
+        self.assertEqual(len(yfdm_service._players(svc.data_dir)), 1)
+
+    def test_a_kept_player_that_fails_is_made_again(self):
+        svc, seen, solve = self._solver(
+            lambda seen: {'type': 'error', 'error': 'x'} if seen[-1] == 'kept' and seen.count('kept') == 1 else self.GOOD)
+        solve()
+        self.assertEqual(solve(), [{'abc': 'cba'}])
+        self.assertEqual(seen, ['new', 'kept', 'new'])
+
+    def test_a_search_prepares_the_player(self):
+        svc = yfdm_service.Service(tempfile.mkdtemp())
+        asked = []
+
+        def probe(url, **_):
+            asked.append(url)
+            return {'kind': 'playlist', 'entries': [{'url': 'first'}, {'url': 'second'}]}
+        svc.probe = probe
+        svc.dispatch({'op': 'probe', 'url': 'ytsearch5:boats'}, None)
+        svc.dispatch({'op': 'probe', 'url': 'https://x.example/list'}, None)
+        time.sleep(0.1)
+        self.assertEqual(sorted(asked), ['first', 'https://x.example/list', 'ytsearch5:boats'])
 
     def test_generic_page_finds_video(self):
         r = self.svc.probe(self.base + '/page')

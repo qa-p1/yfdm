@@ -34,6 +34,17 @@ class _Counting extends Resolver {
   }
 }
 
+/// The extractor says of every link that it leads to itself.
+class _Round extends Resolver {
+  _Round() : super(engine: FakeEngine('/tmp'));
+  int asked = 0;
+  @override
+  Future<Map<String, Object?>> ask(String url, int? limit) async {
+    asked++;
+    return {'kind': 'redirect', 'target': url};
+  }
+}
+
 void main() {
   late Directory dir;
   late Rig rig;
@@ -100,6 +111,15 @@ void main() {
     expect(r.looks, 3);
   });
 
+  test('a link that leads back to itself comes to an end', () async {
+    final r = _Round();
+    final out = await r
+        .resolve(searchFor('x'))
+        .timeout(const Duration(seconds: 5));
+    expect(out.kind, LinkKind.problem);
+    expect(r.asked, 4);
+  });
+
   test('problems and half a list are looked at again', () async {
     final r = _Counting((u, _) => LinkResult(url: u, kind: LinkKind.problem));
     await r.resolve('u');
@@ -135,6 +155,31 @@ void main() {
     final now = d().items.firstWhere((i) => i.isWorking);
     expect(now.state, ItemState.running);
     expect(rig.resolver.asked, hasLength(4), reason: 'nothing asked twice');
+  });
+
+  test('links that are up come before those that wait', () async {
+    final gates = <String, Completer<void>>{};
+    final urls = [for (var i = 0; i < 6; i++) 'https://x.example/$i'];
+    for (final u in urls) {
+      rig.resolver.results[u] = media(u, u);
+      gates[u] = rig.resolver.gates[u] = Completer<void>();
+    }
+    rig.settings.atOnce = 2;
+    d().addLinks([for (final u in urls) PlaylistEntry(title: u, url: u)]);
+    await settle();
+    expect(rig.resolver.asked, urls.take(2), reason: 'only what is up');
+    gates[urls[0]]!.complete();
+    await settle();
+    expect(rig.resolver.asked, hasLength(2), reason: 'one is still looked at');
+    gates[urls[1]]!.complete();
+    await settle();
+    expect(rig.resolver.asked, urls.take(3), reason: 'then one at a time');
+    gates[urls[2]]!.complete();
+    await settle();
+    expect(rig.resolver.asked, urls.take(4));
+    gates[urls[3]]!.complete();
+    await settle();
+    expect(rig.resolver.asked, hasLength(4), reason: 'two are enough');
   });
 
   test('progress is told apart from the list', () async {

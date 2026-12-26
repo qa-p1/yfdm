@@ -189,6 +189,7 @@ class Choice {
     this.height,
     this.url,
     this.name,
+    this.shows = true,
   });
 
   /// Stable identity, e.g. `v:1080`, so a download can be re-resolved later.
@@ -203,6 +204,9 @@ class Choice {
   final Plan plan;
   final int? size;
   final int? height;
+
+  /// False for a kind of video this device plays without a picture.
+  final bool shows;
 
   /// For images and files: the source address and suggested name.
   final String? url;
