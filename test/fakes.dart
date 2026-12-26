@@ -144,6 +144,16 @@ class FakeEngine implements Engine {
     }
     throw StateError('HTTP 404');
   }
+
+  @override
+  Future<Map<String, String>> checksums(String path) async => {
+    'SHA-256': 'aa' * 32,
+    'SHA-1': 'bb' * 20,
+    'MD5': 'cc' * 16,
+  };
+  @override
+  Future<(String, List<String>)> unzip(String path) async =>
+      (p.withoutExtension(path), [p.join(p.withoutExtension(path), 'a')]);
 }
 
 /// "Converts" by copying the first input.
@@ -167,9 +177,22 @@ class FakeResolver extends Resolver {
   FakeResolver(this.results, FakeEngine e) : super(engine: e);
   final Map<String, LinkResult> results;
   final asked = <String>[];
+
+  /// Holds the answer for a link back.
+  final gates = <String, Completer<void>>{};
+
+  /// Links that had to be looked at anew.
+  final anew = <String>[];
   @override
-  Future<LinkResult> resolve(String url, {int depth = 0, int? limit}) async {
+  Future<LinkResult> resolve(
+    String url, {
+    int depth = 0,
+    int? limit,
+    bool fresh = false,
+  }) async {
     asked.add(url);
+    if (fresh) anew.add(url);
+    await gates[url]?.future;
     return results[url] ??
         LinkResult(
           url: url,
@@ -228,7 +251,9 @@ class Rig {
     history = History(File(p.join(dir.path, 'history.json')));
     resolver = FakeResolver(results ?? {}, engine);
     downloads = make();
+    _last = this;
   }
+  static Rig? _last;
   final Directory dir;
   late final FakeEngine engine;
   late final Settings settings;
@@ -251,6 +276,19 @@ class Rig {
   );
 }
 
-/// Lets files, microtasks and short timers happen.
-Future<void> settle([int ms = 60]) =>
-    Future.delayed(Duration(milliseconds: ms));
+/// Lets files, microtasks and short timers happen. A download that is being
+/// finished writes real files, so it gets the time a busy machine needs.
+Future<void> settle([int ms = 60]) async {
+  await Future<void>.delayed(Duration(milliseconds: ms));
+  final w = Stopwatch()..start();
+  bool finishing() =>
+      Rig._last?.downloads.items.any((i) => i.state == ItemState.finishing) ??
+      false;
+  while (finishing() && w.elapsed < const Duration(seconds: 5)) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    // Once it is finished, the next one starts.
+    if (!finishing()) {
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+    }
+  }
+}

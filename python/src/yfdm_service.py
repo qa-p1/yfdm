@@ -21,9 +21,11 @@ import shutil
 import socket
 import sys
 import threading
+import time
 import urllib.parse
 import zipfile
 from concurrent.futures import Future
+from contextlib import contextmanager
 
 _local = threading.local()
 
@@ -131,11 +133,13 @@ def _handle(bridge: Bridge, service: 'Service', msg: dict) -> None:
 # ---------------------------------------------------------------------------
 
 _ERROR_RULES = [
+    # Not about the video: YouTube takes this connection for a program for now.
+    ('busy', ('not a bot', 'failed to extract any player response', 'your ip is likely being blocked')),
     ('protected', ('drm protected', 'drm-protected', 'is drm')),
     ('login', ('sign in', 'log in', 'login', 'logged-in', 'cookies', 'private', 'members-only',
-               'age-restricted', 'confirm your age', 'inappropriate for some users', 'rate-limit',
-               'not a bot')),
-    ('geo', ('not available in your country', 'geo restrict', 'geo-restrict', 'your location')),
+               'age-restricted', 'confirm your age', 'inappropriate for some users', 'rate-limit')),
+    ('geo', ('not available in your country', 'video available in your country', 'geo restrict',
+             'geo-restrict', 'your location')),
     ('unavailable', ('video unavailable', 'has been removed', 'does not exist', 'no longer available',
                      'deleted', 'not found', 'http error 404', 'premieres in', 'this live event')),
     ('unsupported', ('unsupported url', 'no video formats found', 'no media found',
@@ -165,7 +169,49 @@ def _clean(text: str) -> str:
 # JS challenge provider (YouTube): solved by the app's embedded QuickJS
 # ---------------------------------------------------------------------------
 
+# YouTube often asks its usual players for a sign-in when none is needed. These
+# mostly get an answer all the same, up to 4K and in the formats every device
+# plays, and need no JavaScript, which takes a phone many seconds. The usual ones
+# are for when these fail, and for people who did sign in.
+QUICK_PLAYERS = ('ios_producer', 'visionos')
+
+_YOUTUBE = re.compile(r'https?://(?:[\w-]+\.)?(?:youtube(?:-nocookie)?\.com|youtu\.be)/', re.I)
+
+
+def _signed_in(cookies: str | None) -> bool:
+    """Whether a cookie file holds a sign-in to YouTube."""
+    try:
+        with open(cookies or '', encoding='utf-8', errors='replace') as f:
+            return any('youtube.com' in line and 'LOGIN_INFO' in line for line in f)
+    except OSError:
+        return False
+
+
 _JCP_REGISTERED = False
+
+# Where the solved form of YouTube's player is kept, inside yt-dlp's cache.
+PLAYERS = 'yfdm-players'
+
+# Links of a playlist all need the same player. One prepares it, the others wait
+# and use what it made.
+_SOLVING = threading.Lock()
+
+
+def _players(data_dir: str) -> list[str]:
+    """Prepared players, newest first."""
+    try:
+        root = os.path.join(data_dir, 'cache', PLAYERS)
+        return sorted((e.path for e in os.scandir(root)), key=os.path.getmtime, reverse=True)
+    except OSError:
+        return []
+
+
+def _drop(paths: list[str]) -> None:
+    for path in paths:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
 
 def register_js_provider() -> bool:
@@ -185,6 +231,28 @@ def register_js_provider() -> bool:
         JS_RUNTIME_NAME = 'yfdm-quickjs'
         PROVIDER_VERSION = '1.0.0'
         BUG_REPORT_LOCATION = 'https://github.com/qa-p1/yfdm/issues'
+        # Reading the player takes seconds, on a phone many. It stays the same
+        # for days, so that is done once for all links.
+        _CACHE_SECTION = PLAYERS
+        _ENABLE_PREPROCESSED_PLAYER_CACHE = True
+
+        def _real_bulk_solve(self, requests, /):
+            root = self.ie.get_param('cachedir')
+            kept = lambda: _players(os.path.dirname(root)) if root else []  # noqa: E731
+            with _SOLVING:
+                try:
+                    solved = list(super()._real_bulk_solve(requests))
+                    good = not any(r.error for r in solved)
+                except Exception:
+                    if not kept():
+                        raise
+                    good = False
+                if not good and kept():
+                    # Kept by another version of the solver, or half written.
+                    _drop(kept())
+                    solved = list(super()._real_bulk_solve(requests))
+                _drop(kept()[4:])
+            yield from solved
 
         @property
         def runtime_info(self):
@@ -302,7 +370,17 @@ class Service:
         self.data_dir = data_dir
         os.makedirs(os.path.join(data_dir, 'cache'), exist_ok=True)
         self._cancel: dict[str, threading.Event] = {}
+        self._idle: list[tuple[tuple, float, object]] = []
+        self._idle_lock = threading.Lock()
         self.js_ready = register_js_provider()
+
+    def warm_up(self) -> None:
+        """Do the slow first steps before anyone asks for a link."""
+        try:
+            with self._ydl(None, None, None):
+                pass
+        except Exception:  # noqa: BLE001 - the first real link will say what is wrong
+            pass
 
     def info(self) -> dict:
         try:
@@ -334,7 +412,7 @@ class Service:
     # -- probing ------------------------------------------------------------
 
     def _ydl_params(self, cookies: str | None = None, browser: str | None = None,
-                    proxy: str | None = None, **extra) -> dict:
+                    proxy: str | None = None, every_player: bool = False, **extra) -> dict:
         params = {
             'quiet': True,
             'no_warnings': True,
@@ -347,6 +425,8 @@ class Service:
             'retries': 2,
             'cachedir': os.path.join(self.data_dir, 'cache'),
             'check_formats': False,
+            'extractor_args': {'youtube': {'player_client': [*QUICK_PLAYERS, *(
+                ['default'] if every_player or browser or _signed_in(cookies) else [])]}},
         }
         if cookies and os.path.exists(cookies):
             params['cookiefile'] = cookies
@@ -358,13 +438,68 @@ class Service:
         params.update(extra)
         return params
 
-    def probe(self, url: str, cookies: str | None = None, browser: str | None = None,
-              proxy: str | None = None, limit: int | None = None) -> dict:
+    # A session keeps its connections and what it learnt about a site, so the
+    # second link of a site is quicker. Old ones go: sign-ins change.
+    _IDLE_FOR = 600
+    _IDLE_MAX = 4
+
+    @contextmanager
+    def _ydl(self, cookies: str | None, browser: str | None, proxy: str | None, every_player: bool = False):
         from yt_dlp import YoutubeDL
 
+        def stamp():
+            try:
+                return os.stat(cookies).st_mtime_ns if cookies else None
+            except OSError:
+                return None
+
+        key = (cookies, stamp(), browser, proxy, every_player)
+        now = time.monotonic()
+        ydl, old = None, []
+        with self._idle_lock:
+            keep = []
+            for entry in self._idle:
+                if now - entry[1] > self._IDLE_FOR:
+                    old.append(entry[2])
+                elif ydl is None and entry[0] == key:
+                    ydl, since = entry[2], entry[1]
+                else:
+                    keep.append(entry)
+            self._idle = keep
+        for o in old:
+            _close(o)
+        if ydl is None:
+            ydl, since = YoutubeDL(self._ydl_params(cookies, browser, proxy, every_player)), now
+        try:
+            yield ydl
+        except BaseException:
+            _close(ydl)  # whatever went wrong must not stay around
+            raise
+        if cookies:
+            # Closing is what writes the sign-in back to its file.
+            _close(ydl)
+            return
+        with self._idle_lock:
+            if len(self._idle) < self._IDLE_MAX:
+                self._idle.append((key, since, ydl))
+                return
+        _close(ydl)
+
+    def probe(self, url: str, cookies: str | None = None, browser: str | None = None,
+              proxy: str | None = None, limit: int | None = None) -> dict:
+        try:
+            return self._probe(url, cookies, browser, proxy, limit)
+        except Exception as e:  # noqa: BLE001 - the second go says what is wrong
+            youtube = _YOUTUBE.match(url) or url.startswith('ytsearch')
+            if not youtube or classify_error(e)['code'] in ('geo', 'network', 'protected'):
+                raise
+        return self._probe(url, cookies, browser, proxy, limit, every_player=True)
+
+    def _probe(self, url, cookies, browser, proxy, limit, every_player=False) -> dict:
         # One more than asked for tells us whether the list goes on.
         limit = int(limit or DEFAULT_LIST)
-        with YoutubeDL(self._ydl_params(cookies, browser, proxy, playlistend=limit + 1)) as ydl:
+        with self._ydl(cookies, browser, proxy, every_player) as ydl:
+            ydl.params['playlistend'] = limit + 1
             info = ydl.extract_info(url, download=False)
             info = ydl.sanitize_info(info)
         out = normalize(info)
@@ -426,6 +561,13 @@ class Service:
             raise RuntimeError('cancelled')
         finally:
             self._cancel.pop(key, None)
+
+
+def _close(ydl) -> None:
+    try:
+        ydl.close()
+    except Exception:  # noqa: BLE001 - nothing depends on it any more
+        pass
 
 
 def _pick(d: dict, keys) -> dict:

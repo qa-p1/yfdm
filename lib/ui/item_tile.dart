@@ -60,8 +60,17 @@ class _ItemTileState extends State<ItemTile> {
     }
   }
 
+  // Its own layer, and its own ear for progress: the page around it stays
+  // as it is while the numbers move.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: ListenableBuilder(
+      listenable: widget.item.progress,
+      builder: (context, _) => _card(context),
+    ),
+  );
+
+  Widget _card(BuildContext context) {
     final c = context.yf;
     final i = widget.item;
     final (icon, label) = switch (i.state) {

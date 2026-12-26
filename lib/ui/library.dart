@@ -332,8 +332,17 @@ class _Actions extends StatelessWidget {
               await moveItems(context, items);
               onDone();
             }),
+          act(Ph.linkSimple, 'Copy links', () {
+            final links = {
+              for (final i in items)
+                if (i.sourceUrl.isNotEmpty) i.sourceUrl,
+            };
+            Clipboard.setData(ClipboardData(text: links.join('\n')));
+            showYfToast(context, '${count(links.length, 'link')} copied');
+            onDone();
+          }),
           act(Ph.x, 'Take off', () {
-            d.remove(items.map((i) => i.id));
+            takeOff(context, items, 'The files stay');
             onDone();
           }),
           act(Ph.trash, 'Delete', onDelete),
@@ -500,6 +509,42 @@ class _HistoryPageState extends State<HistoryPage> {
                   ),
               ],
             ),
+            YfCard.rows([
+              YfRow(
+                icon: Ph.broom,
+                title: 'Tidy up the library',
+                detail: 'Takes off what was moved or deleted outside yfdm',
+                onTap: () async {
+                  final gone = await core.downloads.tidy();
+                  if (!context.mounted) return;
+                  gone.isEmpty
+                      ? showYfToast(context, 'Every file is where it should be')
+                      : showYfToast(
+                          context,
+                          '${count(gone.length, 'item')} taken off',
+                          action: 'Undo',
+                          onAction: () => core.downloads.putBack(gone),
+                        );
+                },
+              ),
+              if (all.isNotEmpty)
+                YfRow(
+                  icon: Ph.export,
+                  title: 'Save all links',
+                  detail: 'As a text file, one on each line',
+                  onTap: () async {
+                    final ok = await exportText(
+                      context,
+                      'yfdm-links.txt',
+                      '${{for (final e in all)
+                        if (e.url.isNotEmpty) e.url}.join('\n')}\n',
+                    );
+                    if (ok && context.mounted) {
+                      showYfToast(context, 'Links saved');
+                    }
+                  },
+                ),
+            ]),
             if (all.isEmpty)
               const YfEmpty(
                 icon: Ph.clockCounterClockwise,

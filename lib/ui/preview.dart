@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 import 'package:yf_kit/yf_kit.dart';
@@ -43,8 +44,13 @@ class Preview extends StatefulWidget {
 class _PreviewState extends State<Preview> {
   VideoPlayerController? _player;
   bool _broken = false;
+
+  /// The format's name when only the sound of this video would play.
+  String? _unseen;
   bool _controls = true;
   Timer? _hide;
+  double _speed = 1;
+  bool _repeat = false;
 
   bool get _isImage => kindOf(widget.item) == ChoiceKind.image;
   bool get _isAudio => kindOf(widget.item) == ChoiceKind.audio;
@@ -56,6 +62,15 @@ class _PreviewState extends State<Preview> {
   }
 
   Future<void> _open() async {
+    final format = await unseen(context, widget.item);
+    if (!mounted) return;
+    if (format != null) {
+      setState(() {
+        _unseen = format;
+        _broken = true;
+      });
+      return;
+    }
     final c = VideoPlayerController.file(File(widget.item.path!));
     try {
       await c.initialize();
@@ -70,6 +85,47 @@ class _PreviewState extends State<Preview> {
       await c.dispose();
       if (mounted) setState(() => _broken = true);
     }
+  }
+
+  void _skip(int seconds) {
+    final v = _player;
+    if (v == null) return;
+    final to = v.value.position + Duration(seconds: seconds);
+    v.seekTo(
+      to < Duration.zero
+          ? Duration.zero
+          : to > v.value.duration
+          ? v.value.duration
+          : to,
+    );
+    _shown();
+  }
+
+  void _toggle() {
+    final v = _player;
+    if (v == null) return;
+    v.value.isPlaying ? v.pause() : v.play();
+    _shown();
+  }
+
+  static const _speeds = [1.0, 1.25, 1.5, 2.0, 0.5, 0.75];
+  void _faster() {
+    setState(
+      () => _speed = _speeds[(_speeds.indexOf(_speed) + 1) % _speeds.length],
+    );
+    _player?.setPlaybackSpeed(_speed);
+    _autoHide();
+  }
+
+  void _again() {
+    setState(() => _repeat = !_repeat);
+    _player?.setLooping(_repeat);
+    _autoHide();
+  }
+
+  void _shown() {
+    setState(() => _controls = true);
+    _autoHide();
   }
 
   void _autoHide() {
@@ -95,26 +151,40 @@ class _PreviewState extends State<Preview> {
     return Theme(
       data: yfTheme(dark),
       child: Builder(
-        builder: (context) => Scaffold(
-          backgroundColor: _isAudio ? dark.bg : Colors.black,
-          body: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () {
-              setState(() => _controls = !_controls || _isAudio);
-              _autoHide();
-            },
-            child: Stack(
-              children: [
-                Positioned.fill(child: _content(context)),
-                AnimatedOpacity(
-                  opacity: _controls ? 1 : 0,
-                  duration: YfMotion.quick,
-                  child: IgnorePointer(
-                    ignoring: !_controls,
-                    child: _bars(context),
-                  ),
+        builder: (context) => CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.escape): () =>
+                Navigator.of(context).pop(),
+            const SingleActivator(LogicalKeyboardKey.space): _toggle,
+            const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+                _skip(-10),
+            const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+                _skip(10),
+          },
+          child: Focus(
+            autofocus: true,
+            child: Scaffold(
+              backgroundColor: _isAudio ? dark.bg : Colors.black,
+              body: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  setState(() => _controls = !_controls || _isAudio);
+                  _autoHide();
+                },
+                child: Stack(
+                  children: [
+                    Positioned.fill(child: _content(context)),
+                    AnimatedOpacity(
+                      opacity: _controls ? 1 : 0,
+                      duration: YfMotion.quick,
+                      child: IgnorePointer(
+                        ignoring: !_controls,
+                        child: _bars(context),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
@@ -167,7 +237,11 @@ class _PreviewState extends State<Preview> {
   Widget _sorry(BuildContext context) => YfEmpty(
     icon: Ph.filmStrip,
     title: 'yfdm can\'t play this one',
-    detail: 'Another app on this device probably can.',
+    detail: _unseen == null
+        ? 'Another app on this device probably can.'
+        : 'It is a $_unseen video, and this device has no picture for those. '
+              'Download it again to get one that plays everywhere, or open '
+              'this one in an app like VLC.',
     action: YfQuietButton(
       label: 'Open in another app',
       icon: Ph.arrowSquareOut,
@@ -230,18 +304,58 @@ class _PreviewState extends State<Preview> {
                   builder: (context, s, _) {
                     final at = s.position.inMilliseconds / 1000;
                     final end = s.duration.inMilliseconds / 1000;
-                    return Row(
+                    final buttons = Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      spacing: YfSpace.s,
                       children: [
+                        YfIconButton(
+                          icon: Ph.repeat,
+                          label: _repeat ? 'Stop repeating' : 'Repeat',
+                          color: _repeat ? c.accentSoft : null,
+                          onTap: _again,
+                        ),
+                        YfIconButton(
+                          icon: Ph.arrowCounterClockwise,
+                          label: 'Back 10 seconds',
+                          onTap: () => _skip(-10),
+                        ),
                         YfIconButton(
                           icon: s.isPlaying ? PhFill.pause : PhFill.play,
                           label: s.isPlaying ? 'Pause' : 'Play',
                           filled: true,
-                          onTap: () {
-                            s.isPlaying ? v.pause() : v.play();
-                            _autoHide();
-                          },
+                          onTap: _toggle,
                         ),
-                        const SizedBox(width: YfSpace.m),
+                        YfIconButton(
+                          icon: Ph.arrowClockwise,
+                          label: 'Forward 10 seconds',
+                          onTap: () => _skip(10),
+                        ),
+                        Semantics(
+                          button: true,
+                          label: 'Speed',
+                          child: YfPress(
+                            onTap: _faster,
+                            radius: YfRadii.badge,
+                            child: SizedBox(
+                              width: 52,
+                              height: YfSize.minTap,
+                              child: Center(
+                                child: Text(
+                                  '${_speed.toString().replaceFirst(RegExp(r'\.0$'), '')}x',
+                                  style: YfType.numberSmall.copyWith(
+                                    color: _speed == 1
+                                        ? c.inkSoft
+                                        : c.accentText,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                    final line = Row(
+                      children: [
                         Text(
                           at < 1 ? '0:00' : fmt.duration(at),
                           style: YfType.numberSmall.copyWith(color: c.ink),
@@ -260,6 +374,10 @@ class _PreviewState extends State<Preview> {
                           style: YfType.numberSmall.copyWith(color: c.inkSoft),
                         ),
                       ],
+                    );
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [line, buttons],
                     );
                   },
                 ),

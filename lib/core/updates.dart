@@ -3,6 +3,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
@@ -63,9 +64,11 @@ class _Wheel {
   final String sha;
 }
 
-Future<Map> _pypi(Engine e, String path) async => jsonDecode(
-  utf8.decode(await e.get('https://pypi.org/pypi/$path/json', max: 32 << 20)),
-) as Map;
+/// Megabytes of JSON, so it is read off to the side.
+Future<Map> _pypi(Engine e, String path) async {
+  final body = await e.get('https://pypi.org/pypi/$path/json', max: 32 << 20);
+  return Isolate.run(() => jsonDecode(utf8.decode(body)) as Map);
+}
 
 _Wheel _wheelOf(Map j) {
   final u = (j['urls'] as List).cast<Map>().firstWhere(
@@ -108,7 +111,7 @@ Future<String?> updateExtractor(
       for (final w in wheels)
         () async {
           final body = await engine.get(w.url, max: 64 << 20);
-          if ('${sha256.convert(body)}' != w.sha) {
+          if (await Isolate.run(() => '${sha256.convert(body)}') != w.sha) {
             throw StateError('${w.name} arrived damaged');
           }
           final f = File(p.join(dir.path, p.basename(w.name)));

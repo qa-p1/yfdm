@@ -17,10 +17,11 @@ Free, open source, no account, no ads. Android, iPhone and iPad, Windows, Mac an
 
 ## What it does
 
-- **Formats:** MP4, MKV and WebM up to 8K with 60 fps and HDR, MP3, M4A, Opus, FLAC and WAV. Subtitles, chapters, cover and tags go into the file. Cut a part out, split by chapters, leave sponsors out.
+- **Formats:** MP4, MKV and WebM up to 8K with 60 fps and HDR, MP3, M4A, Opus, FLAC and WAV. Subtitles, chapters, cover and tags go into the file, or you take only the cover or the subtitles. Cut a part out, split by chapters, leave sponsors out, even out the volume, make a GIF.
+- **Search:** type a few words instead of a link and pick from what YouTube finds.
 - **Playlists and many links:** tick what you want, follow channels, skip what you have.
-- **Queue:** speed limits, order, hours, Wi-Fi only, proxy. Carries on after a restart.
-- **Library:** search, sort, rename, move and convert, with previews.
+- **Queue:** speed limits, order, hours, Wi-Fi only, proxy. Carries on after a restart. A computer can stay awake for it, and quit yfdm, sleep or shut down when it is done.
+- **Library:** search, sort, rename, move and convert, with previews, checksums and unpacking of ZIP files.
 - **Everywhere:** share sheet, tray, notifications, browser extension.
 
 The [changelog](CHANGELOG.md) has the full list. yfdm doesn't break copy protection (DRM), and what you download is your responsibility.
@@ -40,7 +41,7 @@ Get the file for your system from [Releases](https://github.com/qa-p1/yfdm/relea
 - **Flutter** draws the app with `yf_kit`, the design kit all yf apps share.
 - **yt-dlp**, embedded with its own Python runtime on every platform (iPhone included), reads links from well over a thousand sites.
 - **FFmpeg**, built in, joins, converts, cuts and tags.
-- **Rust** does the heavy lifting: multi-connection downloads with pause and resume, HLS and DASH streams (with AES-128), reading pages for media, images and files, and a built-in JavaScript engine (QuickJS) for the checks YouTube puts in front of its videos.
+- **Rust** does the heavy lifting: multi-connection downloads that hand work from slow connections to fast ones, with pause and resume, HLS and DASH streams (with AES-128), reading pages for media, images and files, and a built-in JavaScript engine (QuickJS) for the checks YouTube puts in front of its videos.
 
 Every link ends somewhere useful. Media sites give you a quality ladder; direct links give you the file; other pages give you whatever video, audio, images and files they hold, and always the page itself.
 
@@ -49,8 +50,11 @@ Every link ends somewhere useful. Media sites give you a quality ladder; direct 
 yfdm has no account, no ads and no analytics. It goes online for this:
 
 - **Your links:** the sites you give it, to read and download them. The built-in browser searches with DuckDuckGo when you type words instead of a link.
+- **Search:** words you type in the link field go to YouTube. Nothing is sent while you are still typing.
 - **Updates:** once a day it asks GitHub for a newer yfdm and PyPI for a newer yt-dlp. You can switch off "Look for updates by itself" in Settings.
 - **Sponsors:** only when you leave sponsors out, it asks SponsorBlock. It sends the first four characters of a hash of the video's id, so the service never learns which video it is.
+
+The small pictures next to your downloads are kept on your device, up to 150 MB, so they aren't fetched again each time.
 
 Sign-ins stay on your device. On phones you sign in inside yfdm's own browser and its cookies are kept in a file. On computers yfdm reads the sign-in from your own browser when you ask.
 

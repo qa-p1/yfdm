@@ -126,16 +126,44 @@ class _AppShellState extends State<AppShell> {
 }
 
 /// Speed, the limit on it, and the space that is left.
-class _Footer extends StatelessWidget {
+class _Footer extends StatefulWidget {
   const _Footer();
+
+  @override
+  State<_Footer> createState() => _FooterState();
+}
+
+class _FooterState extends State<_Footer> {
+  int? _free;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _measure();
+    // Asking the disk takes a moment, and the answer changes slowly.
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (mounted) setState(_measure);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _measure() {
+    final core = context.core;
+    _free = core.engine.freeSpace(core.settings.dir ?? core.downloads.usualDir);
+  }
 
   @override
   Widget build(BuildContext context) {
     final core = context.core;
     final c = context.yf;
     final s = core.settings;
-    final free = core.engine.freeSpace(s.dir ?? core.downloads.usualDir);
-    final now = core.downloads.totalSpeed;
+    final free = _free;
     Widget line(IconData icon, String title, String detail) => Row(
       spacing: YfSpace.m,
       children: [
@@ -164,35 +192,42 @@ class _Footer extends StatelessWidget {
       ],
     );
     return ListenableBuilder(
-      listenable: s,
-      builder: (context, _) => YfCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: YfSpace.m,
-          children: [
-            line(
-              Ph.gauge,
-              now > 0 ? fmt.speed(now) : 'Idle',
-              s.speedLimit == 0
-                  ? 'No speed limit'
-                  : 'Limit ${fmt.speed(s.speedLimit)}',
-            ),
-            if (free != null)
+      listenable: Listenable.merge([
+        s,
+        core.downloads,
+        core.downloads.progress,
+      ]),
+      builder: (context, _) {
+        final now = core.downloads.totalSpeed;
+        return YfCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: YfSpace.m,
+            children: [
               line(
-                Ph.hardDrives,
-                '${fmt.bytes(free)} free',
-                'On the download drive',
+                Ph.gauge,
+                now > 0 ? fmt.speed(now) : 'Idle',
+                s.speedLimit == 0
+                    ? 'No speed limit'
+                    : 'Limit ${fmt.speed(s.speedLimit)}',
               ),
-            YfQuietButton(
-              label: 'Limit speed',
-              onTap: () async {
-                final v = await askSpeed(context, s.speedLimit);
-                if (v != null) s.speedLimit = v;
-              },
-            ),
-          ],
-        ),
-      ),
+              if (free != null)
+                line(
+                  Ph.hardDrives,
+                  '${fmt.bytes(free)} free',
+                  'On the download drive',
+                ),
+              YfQuietButton(
+                label: 'Limit speed',
+                onTap: () async {
+                  final v = await askSpeed(context, s.speedLimit);
+                  if (v != null) s.speedLimit = v;
+                },
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

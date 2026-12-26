@@ -52,6 +52,7 @@ class Desktop {
       }
     }
     downloads.addListener(_syncTip);
+    downloads.progress.addListener(_syncTip);
     // A window that hides with no tray icon could never be opened again.
     if (hidden && _tray != null) _window?.hide();
   }

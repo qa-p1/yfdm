@@ -9,6 +9,7 @@ import 'package:yfdm/core/follows.dart';
 import 'package:yfdm/core/history.dart';
 import 'package:yfdm/core/models.dart';
 import 'package:yfdm/core/naming.dart';
+import 'package:yfdm/core/options.dart';
 import 'package:yfdm/core/recipe.dart';
 import 'package:yfdm/core/resolver.dart';
 import 'package:yfdm/core/settings.dart';
@@ -150,6 +151,35 @@ void main() {
     await settle();
     expect(rig.resolver.asked, ['https://x.example/a']);
     expect(i.state, ItemState.running);
+  });
+
+  test('refused again and again, a video comes as a stream', () async {
+    Map<String, Object?> f(String id, String proto) => {
+      'format_id': id,
+      'url': 'https://cdn.example/$id',
+      'ext': 'mp4',
+      'protocol': proto,
+      'vcodec': 'avc1',
+      'acodec': 'mp4a',
+      'height': 1080,
+    };
+    const url = 'https://x.example/v';
+    rig.resolver.results[url] = buildMediaResult({
+      'webpage_url': url,
+      'title': 'v',
+      'formats': [f('file', 'https'), f('stream', 'm3u8_native')],
+    });
+    d().addLinks([const PlaylistEntry(title: 'v', url: url)]);
+    await settle();
+    final i = d().items.single;
+    String part() => e().jobs[i.id]!.parts.first.url.split('/').last;
+    expect(part(), 'file');
+    e().fail(i.id, 'expired');
+    await settle();
+    expect(part(), 'file', reason: 'the address may just have been old');
+    e().fail(i.id, 'expired');
+    await settle();
+    expect(part(), 'stream');
   });
 
   test('pause, resume and remove while running', () async {

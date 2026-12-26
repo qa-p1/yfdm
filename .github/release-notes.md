@@ -1,4 +1,4 @@
-Paste or share any link and pick what you want: video, audio, pictures, files or the whole page. Free, with nothing else to install. Everything it does is in the [changelog](https://github.com/qa-p1/yfdm/blob/main/CHANGELOG.md).
+Paste or share any link and pick what you want: video, audio, pictures, files or the whole page. Free, with nothing else to install. What is new and everything it does is in the [changelog](https://github.com/qa-p1/yfdm/blob/main/CHANGELOG.md).
 
 **Downloads**
 

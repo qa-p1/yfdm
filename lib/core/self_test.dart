@@ -87,6 +87,8 @@ Future<void> runSelfTest(String reportPath, String dataDir) async {
       (ChoiceKind.audio, Recipe(sound: SoundFormat.opus)),
       (ChoiceKind.audio, Recipe(sound: SoundFormat.flac)),
       (ChoiceKind.video, Recipe(box: VideoBox.mkv)),
+      (ChoiceKind.audio, Recipe(even: true)),
+      (ChoiceKind.video, Recipe(box: VideoBox.gif, start: 1, end: 3)),
     ]) {
       final f = await Finisher(BuiltInTool()).run(
         FinishJob(

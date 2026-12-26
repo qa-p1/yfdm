@@ -11,6 +11,7 @@ import '../core/models.dart';
 import '../core/naming.dart';
 import '../core/settings.dart';
 import '../core/updates.dart';
+import '../platform/power.dart';
 import 'files.dart';
 import 'fmt.dart' as fmt;
 import 'home.dart' show pushPage;
@@ -320,6 +321,13 @@ class DefaultsPage extends StatelessWidget {
             value: s.oneTap,
             onChanged: (v) => s.oneTap = v,
           ),
+          YfSwitchRow(
+            icon: Ph.pushPin,
+            title: 'Remember for each site',
+            detail: 'Starts with what you last chose there',
+            value: s.rememberSites,
+            onChanged: (v) => s.rememberSites = v,
+          ),
         ]),
         YfCard(
           child: Column(
@@ -605,7 +613,7 @@ class NetworkPage extends StatelessWidget {
                 label: 'Connections',
                 value: s.connections.toDouble(),
                 min: 1,
-                max: 16,
+                max: 32,
                 unit: '',
                 labelWidth: 110,
                 onChanged: (v) => s.connections = v.round(),
@@ -666,8 +674,52 @@ class NetworkPage extends StatelessWidget {
               detail: clock(s.scheduleTo),
               onTap: () => time(s.scheduleTo, (v) => s.scheduleTo = v),
             ),
+            YfRow(
+              icon: Ph.gauge,
+              title: 'At other hours',
+              detail: s.scheduleLimit == 0
+                  ? 'Wait'
+                  : 'Go on, up to ${fmt.speed(s.scheduleLimit)}',
+              onTap: () async {
+                final v = await askSpeed(
+                  context,
+                  s.scheduleLimit,
+                  title: 'At other hours',
+                  none: 'Wait',
+                );
+                if (v != null) s.scheduleLimit = v;
+              },
+            ),
           ],
         ]),
+        if (isDesktop) ...[
+          YfCard(
+            child: ValueListenableBuilder(
+              valueListenable: Power.afterwards,
+              builder: (context, now, _) => Labelled(
+                'When everything is done',
+                note: 'Just this once, with a minute to change your mind.',
+                child: YfChips<Afterwards>(
+                  inCard: true,
+                  choices: [
+                    for (final a in Afterwards.choices) YfChoice(a, a.label),
+                  ],
+                  value: now,
+                  onChanged: (a) => Power.afterwards.value = a,
+                ),
+              ),
+            ),
+          ),
+          YfCard.rows([
+            YfSwitchRow(
+              icon: Ph.coffee,
+              title: 'Stay awake',
+              detail: 'The computer doesn\'t sleep while something downloads',
+              value: s.stayAwake,
+              onChanged: (v) => s.stayAwake = v,
+            ),
+          ]),
+        ],
         const YfCard(child: _Proxy()),
       ],
     );
@@ -712,6 +764,7 @@ class _ProxyState extends State<_Proxy> {
     _text.text = v;
     context.core.settings.proxy = v;
     Extractor.instance.proxy = v.isEmpty ? null : v;
+    context.core.resolver.forget();
     FocusManager.instance.primaryFocus?.unfocus();
     showYfToast(
       context,
@@ -816,6 +869,7 @@ class _SignInsPageState extends State<SignInsPage> {
                   onTap: () {
                     core.signIns.forgetSite(x);
                     Extractor.instance.cookieFile = core.signIns.cookieFile;
+                    core.resolver.forget();
                     setState(() {});
                   },
                 ),

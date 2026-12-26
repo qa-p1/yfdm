@@ -10,6 +10,7 @@ import 'package:yf_kit/yf_kit.dart';
 
 import '../app/core.dart';
 import '../core/models.dart';
+import '../core/options.dart';
 import '../core/recipe.dart';
 import '../core/resolver.dart';
 import 'artwork.dart';
@@ -29,7 +30,7 @@ Future<void> openLink(
   String? title,
 }) async {
   final core = context.core;
-  if (core.settings.oneTap && page == null) {
+  if (core.settings.oneTap && page == null && searchedWords(url) == null) {
     final known = core.downloads.isKnown(url, core.settings.defaultKind);
     if (!known) {
       core.downloads.addLinks([PlaylistEntry(title: '', url: url)]);
@@ -71,10 +72,12 @@ class _LinkSheetState extends State<LinkSheet> {
   final _name = TextEditingController();
   final _ticked = <int>{};
   bool _busyMore = false;
+  bool _pickedHeight = false;
 
   // Playlists.
   String _find = '';
   bool _skipKnown = true;
+  late final _words = searchedWords(widget.url);
   late bool _audioList = context.core.settings.audioByDefault;
   late int _height = context.core.settings.height;
 
@@ -90,13 +93,19 @@ class _LinkSheetState extends State<LinkSheet> {
     super.dispose();
   }
 
-  Future<void> _look({int? limit}) async {
+  Future<void> _look({int? limit, bool fresh = false}) async {
     setState(() => limit == null ? _r = null : _busyMore = true);
     LinkResult r;
     try {
       final resolver = context.core.resolver;
       r = widget.page == null
-          ? await resolver.resolve(widget.url, limit: limit)
+          ? await resolver.resolve(
+              _words == null || limit == null
+                  ? widget.url
+                  : searchFor(_words, 100),
+              limit: limit,
+              fresh: fresh,
+            )
           : await resolver.spotted(
               widget.url,
               page: widget.page!,
@@ -111,25 +120,27 @@ class _LinkSheetState extends State<LinkSheet> {
       );
     }
     if (!mounted) return;
-    final s = context.core.settings;
+    final s = context.core.settings.choiceFor(r.site);
     setState(() {
+      final more = _busyMore;
       _r = r;
       _busyMore = false;
       final tabs = _tabs(r);
       if (tabs.isNotEmpty) {
-        _tab = s.audioByDefault && tabs.contains(_Tab.audio)
-            ? _Tab.audio
-            : tabs.first;
+        _tab = s.audio && tabs.contains(_Tab.audio) ? _Tab.audio : tabs.first;
       }
       final want = s.height == 0 ? 99999 : s.height;
-      Choice? near(List<Choice> l) =>
-          l.where((c) => (c.height ?? 0) <= want).firstOrNull ?? l.lastOrNull;
-      _video = near(r.video);
-      _silent = near(r.videoOnly);
-      if (r.kind == LinkKind.playlist) {
+      _video = nearest(r.video, want);
+      _silent = nearest(r.videoOnly, want);
+      // Of a search one or two are wanted, of a playlist mostly all.
+      if (r.kind == LinkKind.playlist && _words == null) {
         _ticked
           ..clear()
           ..addAll([for (var i = 0; i < r.entries.length; i++) i]);
+      }
+      if (r.kind == LinkKind.playlist && !more) {
+        _audioList = s.audio;
+        _height = s.height;
       }
       // Only what this video has can be ticked here.
       if (r.subtitles.isNotEmpty) {
@@ -199,6 +210,14 @@ class _LinkSheetState extends State<LinkSheet> {
       final c = _choice;
       if (c == null) return;
       final name = _name.text.trim();
+      if (r.video.isNotEmpty && r.audio.isNotEmpty && _tab != _Tab.silent) {
+        context.core.settings.rememberChoice(
+          r.site,
+          audio: _tab == _Tab.audio,
+          // Only what was picked: this one may just not have more.
+          height: _tab == _Tab.video && _pickedHeight ? c.height : null,
+        );
+      }
       d.add(r, c, recipe: _recipe, name: name.isEmpty ? null : name, dir: _dir);
     }
     _close('Added to your downloads');
@@ -213,16 +232,23 @@ class _LinkSheetState extends State<LinkSheet> {
   void _addList() {
     final r = _r!;
     final picked = _ticked.toList()..sort();
+    context.core.settings.rememberChoice(
+      r.site,
+      audio: _audioList,
+      height: _audioList ? null : _height,
+    );
+    final search = _words != null;
     final n = context.core.downloads.addLinks(
       [for (final i in picked) r.entries[i]],
       kind: _audioList ? ChoiceKind.audio : ChoiceKind.video,
       key: _audioList ? 'a:best' : keyForHeight(_height),
       recipe: _recipe,
-      playlist: r.title,
+      // What a search found belongs together no more than its words do.
+      playlist: search ? null : r.title,
       site: r.site,
       skipKnown: _skipKnown,
-      numbers: [for (final i in picked) i + 1],
-      count: r.entries.length,
+      numbers: search ? null : [for (final i in picked) i + 1],
+      count: search ? null : r.entries.length,
     );
     _close(
       n == 0
@@ -239,7 +265,10 @@ class _LinkSheetState extends State<LinkSheet> {
       curve: YfMotion.curve,
       alignment: Alignment.topCenter,
       child: r == null
-          ? _Looking(host: hostLabel(widget.url))
+          ? _Looking(
+              host: hostLabel(widget.url),
+              title: _words == null ? 'Looking at the link' : 'Searching',
+            )
           : r.kind == LinkKind.playlist
           ? _playlist(context, r)
           : r.kind == LinkKind.problem
@@ -304,7 +333,10 @@ class _LinkSheetState extends State<LinkSheet> {
                   QualityGrid(
                     choices: r.video,
                     selected: _match(r.video, _video),
-                    onSelect: (x) => setState(() => _video = x),
+                    onSelect: (x) => setState(() {
+                      _video = x;
+                      _pickedHeight = true;
+                    }),
                   ),
                 if (_tab == _Tab.silent)
                   QualityGrid(
@@ -344,6 +376,12 @@ class _LinkSheetState extends State<LinkSheet> {
                           ? _ticked.remove(i)
                           : _ticked.add(i),
                     ),
+                  ),
+                if (choice != null && !choice.shows)
+                  const _Note(
+                    Ph.info,
+                    'This device can\'t show this kind of video or keep it in '
+                    'Photos. An app like VLC plays it.',
                   ),
                 if (choice != null && !nothing) ...[
                   if (r.isLive ||
@@ -516,6 +554,26 @@ class _LinkSheetState extends State<LinkSheet> {
             hint: r.title ?? 'As the site calls it',
           ),
         ),
+        if (r.thumbnail != null || r.subtitles.isNotEmpty)
+          Labelled(
+            'Without the video',
+            child: YfChips<Object>(
+              inCard: true,
+              choices: [
+                if (r.thumbnail != null)
+                  const YfChoice('cover', 'Cover picture', icon: Ph.image),
+                for (final s in r.subtitles.take(6))
+                  YfChoice(
+                    s,
+                    'Subtitles, ${s.name}${s.auto ? ', automatic' : ''}',
+                    icon: Ph.subtitles,
+                  ),
+              ],
+              value: null,
+              onChanged: (x) =>
+                  _only(x is Subtitle ? subtitleAlone(r, x) : coverAlone(r)),
+            ),
+          ),
         if (canChooseFolder)
           YfRow(
             icon: Ph.folder,
@@ -530,6 +588,14 @@ class _LinkSheetState extends State<LinkSheet> {
     );
   }
 
+  void _only(LinkResult r) {
+    context.core.downloads.add(r, r.files.single, dir: _dir);
+    showYfToast(
+      Navigator.of(context).context,
+      '${r.files.single.label} added to your downloads',
+    );
+  }
+
   // ---- a list -------------------------------------------------------------
 
   Widget _playlist(BuildContext context, LinkResult r) {
@@ -541,6 +607,7 @@ class _LinkSheetState extends State<LinkSheet> {
     ];
     final all = shown.isNotEmpty && shown.every(_ticked.contains);
     final followed = context.core.follows.isFollowed(r.url);
+    final more = _words == null ? r.more : r.entries.length == 20;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -555,7 +622,7 @@ class _LinkSheetState extends State<LinkSheet> {
                   spacing: YfSpace.m,
                   children: [
                     Text(
-                      r.title ?? 'Playlist',
+                      _words ?? r.title ?? 'Playlist',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: YfType.heading.copyWith(color: c.ink),
@@ -567,37 +634,38 @@ class _LinkSheetState extends State<LinkSheet> {
                             [
                               ?r.site,
                               ?r.uploader,
-                              '${r.entries.length}${r.more ? ' or more' : ''} items',
+                              '${r.entries.length}${r.more ? ' or more' : ''} ${_words == null ? 'items' : 'found'}',
                             ].join(', '),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: YfType.caption.copyWith(color: c.inkSoft),
                           ),
                         ),
-                        YfQuietButton(
-                          label: followed ? 'Following' : 'Follow',
-                          icon: followed ? PhFill.bell : Ph.bell,
-                          expand: false,
-                          onTap: followed
-                              ? null
-                              : () {
-                                  context.core.follows.add(
-                                    r,
-                                    kind: _audioList
-                                        ? ChoiceKind.audio
-                                        : ChoiceKind.video,
-                                    key: _audioList
-                                        ? 'a:best'
-                                        : keyForHeight(_height),
-                                    recipe: _recipe,
-                                  );
-                                  setState(() {});
-                                  showYfToast(
-                                    context,
-                                    'New items will download by themselves',
-                                  );
-                                },
-                        ),
+                        if (_words == null)
+                          YfQuietButton(
+                            label: followed ? 'Following' : 'Follow',
+                            icon: followed ? PhFill.bell : Ph.bell,
+                            expand: false,
+                            onTap: followed
+                                ? null
+                                : () {
+                                    context.core.follows.add(
+                                      r,
+                                      kind: _audioList
+                                          ? ChoiceKind.audio
+                                          : ChoiceKind.video,
+                                      key: _audioList
+                                          ? 'a:best'
+                                          : keyForHeight(_height),
+                                      recipe: _recipe,
+                                    );
+                                    setState(() {});
+                                    showYfToast(
+                                      context,
+                                      'New items will download by themselves',
+                                    );
+                                  },
+                          ),
                       ],
                     ),
                     YfSegmented<bool>(
@@ -661,7 +729,7 @@ class _LinkSheetState extends State<LinkSheet> {
                             ),
                           ),
                         ),
-                        if (r.entries.length > 6)
+                        if (r.entries.length > 6 && _words == null)
                           YfQuietButton(
                             label: 'Range',
                             icon: Ph.listNumbers,
@@ -674,7 +742,7 @@ class _LinkSheetState extends State<LinkSheet> {
                 ),
               ),
               SliverList.builder(
-                itemCount: shown.length + (r.more ? 1 : 0),
+                itemCount: shown.length + (more ? 1 : 0),
                 itemBuilder: (context, n) {
                   if (n == shown.length) {
                     return Padding(
@@ -682,7 +750,9 @@ class _LinkSheetState extends State<LinkSheet> {
                       child: YfQuietButton(
                         label: _busyMore
                             ? 'Reading the rest'
-                            : 'Read the whole list',
+                            : _words == null
+                            ? 'Read the whole list'
+                            : 'Find more',
                         icon: Ph.arrowDown,
                         onTap: _busyMore ? null : () => _look(limit: 10000),
                       ),
@@ -727,10 +797,13 @@ class _LinkSheetState extends State<LinkSheet> {
                                 ),
                                 Text(
                                   [
-                                    '${i + 1}',
+                                    if (_words == null) '${i + 1}',
                                     if (e.duration != null)
                                       fmt.duration(e.duration),
+                                    if (_words != null) ?e.uploader,
                                   ].join(', '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: YfType.caption.copyWith(
                                     color: c.inkSoft,
                                   ),
@@ -823,8 +896,66 @@ class _LinkSheetState extends State<LinkSheet> {
   );
 
   Future<void> _signIn() async {
-    if (await signInFor(context, widget.url) && mounted) await _look();
+    if (await signInFor(context, widget.url) && mounted) {
+      await _look(fresh: true);
+    }
   }
+}
+
+/// Only the cover of what [r] shows, as a download of its own.
+LinkResult coverAlone(LinkResult r) => _alone(
+  r,
+  r.thumbnail!,
+  ChoiceKind.image,
+  'Cover picture',
+  '${r.title ?? hostLabel(r.url)} (cover)',
+  const {'jpg', 'jpeg', 'png', 'webp', 'gif', 'avif'},
+  'jpg',
+);
+
+/// Only one language of its subtitles, as the site has them.
+LinkResult subtitleAlone(LinkResult r, Subtitle s) => _alone(
+  r,
+  s.url,
+  ChoiceKind.file,
+  'Subtitles',
+  '${r.title ?? hostLabel(r.url)}.${s.lang}',
+  {s.ext},
+  s.ext,
+);
+
+LinkResult _alone(
+  LinkResult r,
+  String url,
+  ChoiceKind kind,
+  String label,
+  String name,
+  Set<String> exts,
+  String otherwise,
+) {
+  final e = (Uri.tryParse(url)?.path.split('.').last ?? '').toLowerCase();
+  final ext = exts.contains(e) ? e : otherwise;
+  return LinkResult(
+    url: url,
+    kind: LinkKind.file,
+    title: name,
+    site: r.site,
+    thumbnail: r.thumbnail,
+    files: [
+      Choice(
+        key: 'file',
+        kind: kind,
+        label: label,
+        detail: ext.toUpperCase(),
+        url: url,
+        name: name,
+        plan: EnginePlan(
+          parts: [PartData(kind: PartKindData.http, url: url, ext: ext)],
+          ext: ext,
+        ),
+      ),
+    ],
+  );
 }
 
 /// " 1080p" for a button; nothing when there was only one to take.
@@ -956,6 +1087,7 @@ class _IssueCard extends StatelessWidget {
             children: [
               YfBadge(switch (i) {
                 Issue.signIn => Ph.userCircle,
+                Issue.busy => Ph.clock,
                 Issue.region => Ph.globe,
                 Issue.gone => Ph.ghost,
                 Issue.unreachable => Ph.wifiSlash,
@@ -1119,8 +1251,9 @@ class _FileList extends StatelessWidget {
 
 /// A calm swell while the link is looked at.
 class _Looking extends StatefulWidget {
-  const _Looking({required this.host});
+  const _Looking({required this.host, required this.title});
   final String host;
+  final String title;
 
   @override
   State<_Looking> createState() => _LookingState();
@@ -1168,10 +1301,7 @@ class _LookingState extends State<_Looking>
             crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 5,
             children: [
-              Text(
-                'Looking at the link',
-                style: YfType.title.copyWith(color: c.ink),
-              ),
+              Text(widget.title, style: YfType.title.copyWith(color: c.ink)),
               Text(
                 widget.host,
                 style: YfType.caption.copyWith(color: c.inkSoft),

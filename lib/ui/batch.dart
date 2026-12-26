@@ -136,7 +136,7 @@ class _BatchPageState extends State<BatchPage> {
           ),
         ),
         Text(
-          'Plain files are saved as they are. A playlist link brings in the whole playlist.',
+          'Plain files are saved as they are. A playlist link brings in the whole playlist. For numbered links write the numbers as [01-20], like photo[01-20].jpg.',
           style: YfType.caption.copyWith(color: context.yf.inkSoft),
         ),
       ],

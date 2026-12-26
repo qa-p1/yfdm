@@ -150,17 +150,30 @@ class Follows extends ChangeNotifier {
   Future<void> checkDue() async {
     final now = DateTime.now();
     final every = Duration(hours: downloads.settings.followHours);
-    for (final f in list.toList()) {
-      if (f.paused || downloads.hold == Hold.offline) continue;
-      if (f.checked != null && now.difference(f.checked!) < every) continue;
-      await check(f);
-    }
+    if (downloads.hold == Hold.offline) return;
+    await _checkEach([
+      for (final f in list)
+        if (!f.paused &&
+            (f.checked == null || now.difference(f.checked!) >= every))
+          f,
+    ]);
   }
 
-  Future<void> checkAll() async {
-    for (final f in list.toList()) {
-      if (!f.paused) await check(f);
+  Future<void> checkAll() => _checkEach([
+    for (final f in list)
+      if (!f.paused) f,
+  ]);
+
+  /// Three at a time: quick, and still polite to the site.
+  Future<void> _checkEach(List<Follow> due) async {
+    final left = due.iterator;
+    Future<void> lane() async {
+      while (left.moveNext()) {
+        await check(left.current);
+      }
     }
+
+    await Future.wait([lane(), lane(), lane()]);
   }
 
   /// Returns how many new items were queued.
@@ -170,7 +183,7 @@ class Follows extends ChangeNotifier {
     notifyListeners();
     var n = 0;
     try {
-      final r = await downloads.resolver.resolve(f.url, limit: 50);
+      final r = await downloads.resolver.resolve(f.url, limit: 50, fresh: true);
       if (r.kind != LinkKind.playlist) {
         f.error = r.issue?.name ?? 'nothingFound';
       } else {

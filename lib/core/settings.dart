@@ -81,7 +81,7 @@ class Settings extends ChangeNotifier {
   // ---- queue and network ----
   int get atOnce => _get('atOnce', 3).clamp(1, 10);
   set atOnce(int v) => _set('atOnce', v);
-  int get connections => _get('connections', 8).clamp(1, 16);
+  int get connections => _get('connections', 8).clamp(1, 32);
   set connections(int v) => _set('connections', v);
 
   /// Bytes per second; 0 for no limit.
@@ -104,6 +104,18 @@ class Settings extends ChangeNotifier {
   int get scheduleTo => _get('scheduleTo', 7 * 60);
   set scheduleTo(int v) => _set('scheduleTo', v);
 
+  /// How fast to go outside the scheduled hours; 0 to wait for them.
+  int get scheduleLimit => _get('scheduleLimit', 0);
+  set scheduleLimit(int v) => _set('scheduleLimit', v);
+
+  /// The limit on everything at this moment; 0 for none.
+  int limitAt(DateTime now) {
+    if (scheduleLimit == 0 || inSchedule(now)) return speedLimit;
+    return speedLimit == 0 || scheduleLimit < speedLimit
+        ? scheduleLimit
+        : speedLimit;
+  }
+
   bool inSchedule(DateTime now) {
     if (!scheduled || scheduleFrom == scheduleTo) return true;
     final m = now.hour * 60 + now.minute;
@@ -114,13 +126,53 @@ class Settings extends ChangeNotifier {
 
   // ---- defaults for new downloads ----
   bool get audioByDefault => _get('audioFirst', false);
-  set audioByDefault(bool v) => _set('audioFirst', v);
+  set audioByDefault(bool v) {
+    if (v == audioByDefault) return;
+    // A new usual choice counts everywhere again.
+    _j.remove('sites');
+    _set('audioFirst', v);
+  }
 
   /// The height to aim for; 0 for the best there is.
   int get height => _get('height', 1080);
-  set height(int v) => _set('height', v);
+  set height(int v) {
+    if (v == height) return;
+    _j.remove('sites');
+    _set('height', v);
+  }
+
   bool get oneTap => _get('oneTap', false);
   set oneTap(bool v) => _set('oneTap', v);
+
+  /// Start with what was last chosen for the same site.
+  bool get rememberSites => _get('remember', true);
+  set rememberSites(bool v) => _set('remember', v);
+
+  Map<String, Object?> get _sites => _get<Map>('sites', const {}).cast();
+
+  /// Video or audio, and how high, as last picked for [site].
+  ({bool audio, int height}) choiceFor(String? site) {
+    final j = rememberSites && site != null ? _sites[site] : null;
+    return (
+      audio: j is Map && j['audio'] is bool
+          ? j['audio'] as bool
+          : audioByDefault,
+      height: j is Map && j['height'] is int ? j['height'] as int : height,
+    );
+  }
+
+  /// [height] null leaves what was known about it.
+  void rememberChoice(String? site, {required bool audio, int? height}) {
+    if (!rememberSites || site == null) return;
+    final now = choiceFor(site);
+    if (now == (audio: audio, height: height ?? now.height)) return;
+    final all = {..._sites}..remove(site);
+    all[site] = {'audio': audio, 'height': height ?? now.height};
+    while (all.length > 200) {
+      all.remove(all.keys.first);
+    }
+    _set('sites', all);
+  }
 
   Recipe get recipe {
     final r = _j['recipe'];
@@ -163,6 +215,10 @@ class Settings extends ChangeNotifier {
   set watchClipboard(bool v) => _set('clipboard', v);
   bool get keepInTray => _get('tray', false);
   set keepInTray(bool v) => _set('tray', v);
+
+  /// Desktop: the computer doesn't fall asleep in the middle of a download.
+  bool get stayAwake => _get('awake', true);
+  set stayAwake(bool v) => _set('awake', v);
   bool get startAtLogin => _get('login', false);
   set startAtLogin(bool v) => _set('login', v);
   bool get checkUpdates => _get('updates', true);

@@ -163,6 +163,18 @@ pub async fn http_get(url: String, max: u32) -> Result<Vec<u8>> {
     .await
 }
 
+/// MD5, SHA-1 and SHA-256 of a file.
+pub async fn file_sums(path: String) -> Result<FileSums> {
+    let s = engine()?.runtime().spawn_blocking(move || core::files::checksums(std::path::Path::new(&path))).await??;
+    Ok(FileSums { md5: s.md5, sha1: s.sha1, sha256: s.sha256 })
+}
+
+/// Unpack a zip into a new folder next to it. Returns the folder and its files.
+pub async fn unzip(path: String) -> Result<(String, Vec<String>)> {
+    let (dir, files) = engine()?.runtime().spawn_blocking(move || core::files::unzip(std::path::Path::new(&path))).await??;
+    Ok((dir.display().to_string(), files.iter().map(|f| f.display().to_string()).collect()))
+}
+
 /// Bytes free where `path` is, or null when the system won't say.
 #[flutter_rust_bridge::frb(sync)]
 pub fn free_space(path: String) -> Option<u64> {

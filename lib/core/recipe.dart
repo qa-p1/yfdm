@@ -6,7 +6,14 @@ import 'dart:math' as math;
 
 import 'models.dart';
 
-enum VideoBox { mp4, mkv, webm }
+enum VideoBox {
+  mp4,
+  mkv,
+  webm,
+
+  /// Moving pictures without sound, for a short clip.
+  gif,
+}
 
 enum SoundFormat {
   original('Original', null),
@@ -37,6 +44,7 @@ class Recipe {
     this.cover = true,
     this.tags = true,
     this.skipSponsors = false,
+    this.even = false,
   });
 
   final VideoBox box;
@@ -59,6 +67,9 @@ class Recipe {
   final bool tags;
   final bool skipSponsors;
 
+  /// Everything equally loud. The sound is encoded again for it.
+  final bool even;
+
   bool get trimmed => start != null || end != null;
 
   Recipe copyWith({
@@ -73,6 +84,7 @@ class Recipe {
     bool? cover,
     bool? tags,
     bool? skipSponsors,
+    bool? even,
   }) => Recipe(
     box: box ?? this.box,
     sound: sound ?? this.sound,
@@ -85,6 +97,7 @@ class Recipe {
     cover: cover ?? this.cover,
     tags: tags ?? this.tags,
     skipSponsors: skipSponsors ?? this.skipSponsors,
+    even: even ?? this.even,
   );
 
   Map<String, Object?> toJson() => {
@@ -99,6 +112,7 @@ class Recipe {
     'cover': cover,
     'tags': tags,
     'sponsors': skipSponsors,
+    'even': even,
   };
 
   factory Recipe.fromJson(Map<String, Object?> j) => Recipe(
@@ -113,6 +127,7 @@ class Recipe {
     cover: j['cover'] != false,
     tags: j['tags'] != false,
     skipSponsors: j['sponsors'] == true,
+    even: j['even'] == true,
   );
 }
 

@@ -3,6 +3,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -106,6 +107,12 @@ class About {
   );
 }
 
+/// Says that numbers moved, many times a second when much is going on. Kept
+/// apart from the list itself, so that a percentage does not redraw a screen.
+class Ticker extends ChangeNotifier {
+  void tick() => notifyListeners();
+}
+
 class DownloadItem {
   DownloadItem({
     required this.id,
@@ -154,6 +161,12 @@ class DownloadItem {
   int total;
   double speed = 0;
 
+  /// The speeds of the last minute, newest last.
+  final List<double> speeds = [];
+
+  /// Moves with [done], [total] and [speed].
+  final progress = Ticker();
+
   /// The file, or the folder when one download became many files.
   String? path;
 
@@ -181,6 +194,33 @@ class DownloadItem {
   /// Goes up whenever the work is stopped, so late answers are ignored.
   int _run = 0;
   Stopper? _stopper;
+
+  /// What an earlier look at the link said is no good any more.
+  bool _stale = false;
+
+  late final String _link = sameLink(sourceUrl);
+
+  /// The JSON of a finished download, which rarely changes again.
+  String? _json;
+  String _encoded() => state == ItemState.done
+      ? _json ??= jsonEncode(toJson())
+      : jsonEncode(toJson());
+
+  DateTime _sampled = DateTime(0);
+
+  void _moved(int done, int total, double speed) {
+    this
+      ..done = done
+      ..total = total
+      ..speed = speed;
+    final now = DateTime.now();
+    if (now.difference(_sampled) >= const Duration(milliseconds: 500)) {
+      _sampled = now;
+      speeds.add(speed);
+      if (speeds.length > 120) speeds.removeAt(0);
+    }
+    progress.tick();
+  }
 
   double? get fraction => total > 0 ? (done / total).clamp(0, 1) : null;
   bool get isActive =>
@@ -321,6 +361,20 @@ class Downloads extends ChangeNotifier {
 
   /// Newest first.
   final List<DownloadItem> items = [];
+
+  /// Moves when any download gets further. Listeners of the list itself hear
+  /// only when something starts, ends or changes place.
+  final progress = Ticker();
+  final _byId = <String, DownloadItem>{};
+  Set<String>? _known;
+
+  /// Links that are looked at before their turn, so that the next download
+  /// starts the moment there is room for it.
+  final _ahead = <String, ({Future<LinkResult?> result, DateTime at})>{};
+  bool _looking = false;
+  Timer? _again;
+  Hold? _lastHold;
+  (int, String)? _configured;
   StreamSubscription<JobEvent>? _sub;
   Timer? _timer;
   int _seq = 0;
@@ -363,9 +417,14 @@ class Downloads extends ChangeNotifier {
     }
     _sub = engine.events().listen(_onEvent);
     _configure();
-    _timer = Timer.periodic(const Duration(seconds: 15), (_) => _pump());
+    _timer = Timer.periodic(const Duration(seconds: 15), (_) {
+      // The scheduled hours may have begun or ended.
+      _configure();
+      _pump(changed: false);
+      // How far things are is only worth writing down now and then.
+      if (items.any((i) => i.isWorking)) _save();
+    });
     _pump();
-    notifyListeners();
   }
 
   @override
@@ -373,24 +432,34 @@ class Downloads extends ChangeNotifier {
     settings.removeListener(_onSettings);
     _sub?.cancel();
     _timer?.cancel();
+    _again?.cancel();
+    progress.dispose();
     super.dispose();
   }
 
   Future<void> flush() => _store.flush();
 
   void _changed({bool save = true}) {
-    if (save) _store.write(() => items.map((i) => i.toJson()).toList());
+    _known = null;
+    if (save) _save();
     notifyListeners();
   }
 
+  void _save() =>
+      _store.writeText(() => '[${items.map((i) => i._encoded()).join(',')}]');
+
   void setThumbnail(DownloadItem i, String url) {
-    i.thumbnail = url;
+    i
+      ..thumbnail = url
+      .._json = null;
     _changed();
   }
 
   DownloadItem? byId(String id) {
+    final i = _byId[id];
+    if (i != null) return i;
     for (final i in items) {
-      if (i.id == id) return i;
+      if (i.id == id) return _byId[id] = i;
     }
     return null;
   }
@@ -412,12 +481,11 @@ class Downloads extends ChangeNotifier {
   /// Already on the list or downloaded before.
   bool isKnown(String url, ChoiceKind kind) =>
       history.has(url, kind) ||
-      items.any(
-        (i) =>
-            i.state != ItemState.failed &&
-            (i.kind == ChoiceKind.audio) == (kind == ChoiceKind.audio) &&
-            sameLink(i.sourceUrl) == sameLink(url),
-      );
+      (_known ??= {
+        for (final i in items)
+          if (i.state != ItemState.failed)
+            '${i.kind == ChoiceKind.audio} ${i._link}',
+      }).contains('${kind == ChoiceKind.audio} ${sameLink(url)}');
 
   /// Start downloading `choice` from `result`.
   DownloadItem add(
@@ -454,7 +522,6 @@ class Downloads extends ChangeNotifier {
       order: _last(),
     );
     items.insert(0, item);
-    _changed();
     _pump();
     return item;
   }
@@ -505,7 +572,6 @@ class Downloads extends ChangeNotifier {
       );
     }
     items.insertAll(0, added.reversed);
-    _changed();
     _pump();
     return added.length;
   }
@@ -533,13 +599,13 @@ class Downloads extends ChangeNotifier {
         ),
       );
     }
-    _changed();
     _pump();
   }
 
   // ---- the queue ----------------------------------------------------------
 
   void setNetwork({required bool online, required bool metered}) {
+    if (online == _online && metered == _metered) return;
     final back = online && !_online;
     _online = online;
     _metered = metered;
@@ -551,29 +617,35 @@ class Downloads extends ChangeNotifier {
       }
     }
     _pump();
-    notifyListeners();
   }
 
   Hold? get hold {
     if (settings.queuePaused) return Hold.paused;
     if (!_online) return Hold.offline;
     if (settings.wifiOnly && _metered) return Hold.wifi;
-    if (!settings.inSchedule(DateTime.now())) return Hold.schedule;
+    if (settings.scheduleLimit == 0 && !settings.inSchedule(DateTime.now())) {
+      return Hold.schedule;
+    }
     return null;
   }
 
   bool _held(DownloadItem i) =>
       i.plan is! LocalPlan && (i.force ? !_online : hold != null);
 
-  /// Starts what may run and holds back what may not.
-  void _pump() {
+  /// Starts what may run and holds back what may not. [changed] says that the
+  /// caller changed something that has to be shown and saved.
+  void _pump({bool changed = true}) {
     final now = DateTime.now();
+    final held = hold;
+    if (held != _lastHold) changed = true;
+    _lastHold = held;
     for (final i in items) {
       final fetching =
           i.state == ItemState.running || i.state == ItemState.preparing;
       if (fetching && _held(i)) {
         _halt(i);
         i.state = ItemState.queued;
+        changed = true;
       }
     }
     var busy = items.where((i) => i.isWorking).length;
@@ -582,26 +654,84 @@ class Downloads extends ChangeNotifier {
         if (a.force != b.force) return a.force ? -1 : 1;
         return a.order.compareTo(b.order);
       });
+    DateTime? next;
     for (final i in waiting) {
-      if (!i.force && busy >= settings.atOnce) break;
+      if (!i.force && busy >= settings.atOnce) continue;
       if (_held(i) || _stopping.contains(i.id)) continue;
       final at = i._notBefore;
       if (at != null && at.isAfter(now)) {
-        Timer(at.difference(now) + const Duration(milliseconds: 50), _pump);
+        if (next == null || at.isBefore(next)) next = at;
         continue;
       }
       busy++;
+      changed = true;
       unawaited(_launch(i));
     }
-    _changed();
+    _again?.cancel();
+    _again = next == null
+        ? null
+        : Timer(
+            next.difference(now) + const Duration(milliseconds: 50),
+            () => _pump(changed: false),
+          );
+    _lookAhead();
+    if (changed) _changed();
   }
 
-  void _configure() =>
-      engine.configure(speedLimit: settings.speedLimit, proxy: settings.proxy);
+  /// Gets one of the next two links ready while others download. Never while
+  /// a link that is up now is still being looked at: that one comes first.
+  void _lookAhead() {
+    if (_looking || items.any((i) => i.state == ItemState.preparing)) return;
+    final next =
+        items
+            .where((i) => i.state == ItemState.queued && i._notBefore == null)
+            .toList()
+          ..sort((a, b) => a.order.compareTo(b.order));
+    final i = next
+        .where((i) => !_held(i))
+        .take(2)
+        .where((i) => i.plan == null && !i._stale && !_ahead.containsKey(i.id))
+        .firstOrNull;
+    if (i == null) return;
+    _looking = true;
+    _ahead[i.id] = (
+      result: resolver
+          .resolve(i.sourceUrl, limit: 10000)
+          .then<LinkResult?>((r) => r, onError: (_) => null)
+          .whenComplete(() {
+            _looking = false;
+            _lookAhead();
+          }),
+      at: DateTime.now(),
+    );
+  }
+
+  Future<LinkResult> _look(DownloadItem i) async {
+    final early = _ahead.remove(i.id);
+    // Media addresses live for hours. This stays well inside that.
+    if (early != null &&
+        !i._stale &&
+        DateTime.now().difference(early.at) < const Duration(minutes: 30)) {
+      final r = await early.result;
+      if (r != null && r.kind != LinkKind.problem) return r;
+    }
+    final stale = i._stale;
+    i._stale = false;
+    // A list that waited in the queue comes in whole.
+    return resolver.resolve(i.sourceUrl, limit: 10000, fresh: stale);
+  }
+
+  /// Tells the engine about limits and proxy, when they are new.
+  void _configure() {
+    final now = (settings.limitAt(DateTime.now()), settings.proxy);
+    if (now == _configured) return;
+    _configured = now;
+    engine.configure(speedLimit: now.$1, proxy: now.$2);
+  }
 
   void _onSettings() {
     _configure();
-    _pump();
+    _pump(changed: false);
   }
 
   /// Stop the work without saying what state comes next.
@@ -630,8 +760,7 @@ class Downloads extends ChangeNotifier {
     _changed();
     try {
       if (i.plan == null) {
-        // A list that waited in the queue comes in whole.
-        final r = await resolver.resolve(i.sourceUrl, limit: 10000);
+        final r = await _look(i);
         if (gone()) return;
         if (!_take(i, r)) return;
       }
@@ -653,6 +782,7 @@ class Downloads extends ChangeNotifier {
             speedLimit: i.speedLimit,
           );
           _changed();
+          _lookAhead();
         case final YtdlpPlan plan:
           await _runExtractor(i, plan, gone);
         case final LocalPlan plan:
@@ -669,8 +799,8 @@ class Downloads extends ChangeNotifier {
             stemFor(i),
           );
           if (gone()) return;
-          _complete(i, [path]);
           if (missed > 0) i.detail = '$missed pictures could not be saved';
+          _complete(i, [path]);
       }
     } catch (e) {
       if (!gone()) _fail(i, e);
@@ -690,8 +820,10 @@ class Downloads extends ChangeNotifier {
   /// Fill in an item from what its link turned out to be. False when the item
   /// itself is gone, because the link was a whole list.
   bool _take(DownloadItem i, LinkResult r) {
+    // Fresh addresses were refused as well: another way to the same video.
+    if (i._refreshes > 1) r = r.formats?.streams() ?? r;
     if (r.kind == LinkKind.playlist && r.entries.isNotEmpty) {
-      items.remove(i);
+      _drop(i);
       addLinks(
         r.entries,
         kind: i.kind,
@@ -749,14 +881,13 @@ class Downloads extends ChangeNotifier {
       formats: plan.formats,
       dir: dir.path,
       connections: settings.connections,
-      speedLimit: i.speedLimit > 0 ? i.speedLimit : settings.speedLimit,
+      speedLimit: i.speedLimit > 0
+          ? i.speedLimit
+          : settings.limitAt(DateTime.now()),
       onProgress: (done, total, speed) {
         if (gone()) return;
-        i
-          ..done = done
-          ..total = total > 0 ? total : i.total
-          ..speed = speed;
-        notifyListeners();
+        i._moved(done, total > 0 ? total : i.total, speed);
+        progress.tick();
       },
     );
     final extras = await side;
@@ -825,17 +956,18 @@ class Downloads extends ChangeNotifier {
     if (i == null || i.state != ItemState.running) return;
     switch (e.state) {
       case JobState.running:
-        i
-          ..done = e.done.toInt()
-          ..total = e.total > BigInt.zero ? e.total.toInt() : i.total
-          ..speed = e.speed.toDouble();
+        i._moved(
+          e.done.toInt(),
+          e.total > BigInt.zero ? e.total.toInt() : i.total,
+          e.speed.toDouble(),
+        );
         // Real progress earns a fresh set of tries.
         if (i.done > i._mark + (1 << 20)) {
           i
             .._mark = i.done
             .._tries = 0;
         }
-        _changed(save: false);
+        progress.tick();
       case JobState.done:
         final plan = i.plan;
         if (!i.isMedia || plan is! EnginePlan) {
@@ -941,8 +1073,9 @@ class Downloads extends ChangeNotifier {
             if (gone()) return;
             i
               ..done = (f * 1000).round()
-              ..total = 1000;
-            notifyListeners();
+              ..total = 1000
+              ..progress.tick();
+            progress.tick();
           },
           stopper: stopper,
         );
@@ -1006,8 +1139,10 @@ class Downloads extends ChangeNotifier {
       ..done = size
       ..total = size
       ..speed = 0
+      ..speeds.clear()
       ..force = false
-      ..finished = DateTime.now();
+      ..finished = DateTime.now()
+      .._json = null;
     if (i.plan is! LocalPlan) {
       history.add(
         HistoryEntry(
@@ -1047,7 +1182,7 @@ class Downloads extends ChangeNotifier {
 
   /// Problems that often pass by themselves.
   static const _passing = {
-    'network', 'timeout', 'offline', 'unreachable', 'http', //
+    'network', 'timeout', 'offline', 'unreachable', 'http', 'busy', //
   };
 
   void _fail(DownloadItem i, Object error) {
@@ -1068,6 +1203,7 @@ class Downloads extends ChangeNotifier {
       // Media links only live for hours: get fresh ones and carry on.
       i
         .._refreshes += 1
+        .._stale = true
         ..plan = null
         ..state = ItemState.queued;
       _pump();
@@ -1116,7 +1252,9 @@ class Downloads extends ChangeNotifier {
         i.sourceUrl.isNotEmpty &&
         i.errorKind != 'finish' &&
         i.errorKind != 'disk') {
-      i.plan = null;
+      i
+        ..plan = null
+        .._stale = true;
     }
     i
       .._tries = 0
@@ -1175,8 +1313,32 @@ class Downloads extends ChangeNotifier {
     _changed();
   }
 
-  /// Stop and forget. Finished files stay unless [files] is set.
-  void remove(Iterable<String> ids, {bool files = false}) {
+  void _drop(DownloadItem i) {
+    items.remove(i);
+    _byId.remove(i.id);
+    _ahead.remove(i.id);
+  }
+
+  /// Back on the list, after [remove] without deleting the files. What was
+  /// still on its way starts from the beginning.
+  void putBack(Iterable<DownloadItem> gone) {
+    for (final i in gone) {
+      if (byId(i.id) != null) continue;
+      if (i.state != ItemState.done && i.state != ItemState.failed) {
+        i
+          ..state = ItemState.queued
+          ..done = 0;
+      }
+      final at = items.indexWhere((x) => x.created.isBefore(i.created));
+      items.insert(at < 0 ? items.length : at, i);
+    }
+    _pump();
+  }
+
+  /// Stop and forget. Finished files stay unless [files] is set. Returns what
+  /// went, for [putBack].
+  List<DownloadItem> remove(Iterable<String> ids, {bool files = false}) {
+    final gone = <DownloadItem>[];
     for (final id in ids.toList()) {
       final i = byId(id);
       if (i == null) continue;
@@ -1209,9 +1371,26 @@ class Downloads extends ChangeNotifier {
           }
         }
       }
-      items.remove(i);
+      _drop(i);
+      gone.add(i);
     }
     _pump();
+    return gone;
+  }
+
+  /// Takes finished downloads off whose files are no longer there. A drive that
+  /// isn't plugged in right now doesn't count.
+  Future<List<DownloadItem>> tidy() async {
+    final lost = <String>[];
+    for (final i in items.toList()) {
+      final path = i.path;
+      if (i.state != ItemState.done || path == null) continue;
+      if (await FileSystemEntity.type(path) == FileSystemEntityType.notFound &&
+          !await _driveIsAway(path)) {
+        lost.add(i.id);
+      }
+    }
+    return remove(lost);
   }
 
   /// Give a finished file another name. Returns false when that fails.
@@ -1255,7 +1434,8 @@ class Downloads extends ChangeNotifier {
       }
       i
         ..title = name.trim()
-        ..name = stem;
+        ..name = stem
+        .._json = null;
       _changed();
       return true;
     } on FileSystemException {
@@ -1302,7 +1482,8 @@ class Downloads extends ChangeNotifier {
         i
           ..files = files
           ..path = folder ? target : files.first
-          ..dir = dir;
+          ..dir = dir
+          .._json = null;
       } on FileSystemException {
         failed++;
       }
@@ -1317,6 +1498,20 @@ class Downloads extends ChangeNotifier {
 
   /// Combined speed of everything running.
   double get totalSpeed => items.fold(0, (s, i) => s + i.speed);
+
+  static final _drives = RegExp('^/(Volumes|media|mnt|run/media|storage)/');
+
+  static Future<bool> _driveIsAway(String path) async {
+    final folder = Directory(p.dirname(path));
+    if (await folder.exists()) return false;
+    // One missing folder was deleted; a whole missing branch is a drive.
+    return _drives.hasMatch(path) || !await folder.parent.exists();
+  }
+
+  /// Bytes done and in all, over everything under way whose size is known.
+  (int, int) get totalProgress => items
+      .where((i) => i.state == ItemState.running && i.total > 0 && !i.isLive)
+      .fold((0, 0), (s, i) => (s.$1 + i.done, s.$2 + i.total));
 
   bool fileExists(DownloadItem i) =>
       i.path != null &&

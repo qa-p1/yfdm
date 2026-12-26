@@ -11,8 +11,10 @@ import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 import 'package:yf_kit/yf_kit.dart';
 
+import '../app/core.dart';
 import '../core/downloads.dart';
 import '../core/models.dart';
+import '../core/options.dart';
 import 'artwork.dart';
 import 'preview.dart';
 
@@ -108,19 +110,47 @@ bool canSaveToPhotos(DownloadItem i) =>
       _ => false,
     };
 
-Future<void> saveToPhotos(BuildContext context, DownloadItem i) async {
+/// The name of a video's format when this device plays it without a picture.
+Future<String?> unseen(BuildContext context, DownloadItem i) async {
+  if (!appleDevice || kindOf(i) == ChoiceKind.audio) return null;
   try {
-    await Gal.requestPermission(toAlbum: true);
-    if (kindOf(i) == ChoiceKind.image) {
-      await Gal.putImage(i.path!, album: 'yfdm');
-    } else {
-      await Gal.putVideo(i.path!, album: 'yfdm');
-    }
-    if (context.mounted) showYfToast(context, 'Saved to Photos');
+    final c = await context.core.downloads.finisher.tool.look(i.path!);
+    return c.showsOnApple ? null : c.video!.toUpperCase();
   } catch (_) {
-    if (context.mounted)
-      showYfToast(context, 'Photos couldn\'t take this file');
+    return null;
   }
+}
+
+Future<void> saveToPhotos(BuildContext context, DownloadItem i) async {
+  String say;
+  try {
+    final image = kindOf(i) == ChoiceKind.image;
+    final format = image ? null : await unseen(context, i);
+    // An album needs to read the whole library on iPhone. yfdm only adds.
+    final album = Platform.isIOS ? null : 'yfdm';
+    if (format != null) {
+      say =
+          'Photos doesn\'t take $format video. Download it again to get one it takes';
+    } else if (!await Gal.requestPermission(toAlbum: album != null)) {
+      say =
+          'yfdm may not add to Photos. You can allow it in the system settings';
+    } else {
+      image
+          ? await Gal.putImage(i.path!, album: album)
+          : await Gal.putVideo(i.path!, album: album);
+      say = 'Saved to Photos';
+    }
+  } on GalException catch (e) {
+    say = switch (e.type) {
+      GalExceptionType.permissionDenied =>
+        'yfdm may not add to Photos. You can allow it in the system settings',
+      GalExceptionType.notEnoughSpace => 'There isn\'t enough space for this',
+      _ => 'Photos couldn\'t take this file',
+    };
+  } catch (_) {
+    say = 'Photos couldn\'t take this file';
+  }
+  if (context.mounted) showYfToast(context, say);
 }
 
 /// iPhones only let an app write to its own folder.

@@ -94,7 +94,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     _take(data?.text ?? '', 'The clipboard has no link in it');
   }
 
-  void _submit() => _take(_field.text, 'That doesn\'t look like a link');
+  void _submit() {
+    final t = _field.text;
+    if (t.trim().isEmpty) return;
+    isSearch(t)
+        ? _open(searchFor(t))
+        : _take(t, 'That doesn\'t look like a link');
+  }
 
   /// One link opens its sheet, several become a batch.
   void _take(String text, String otherwise) {
@@ -181,10 +187,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             children: [
               YfWordmark('yfdm', live: working.isNotEmpty),
               const Spacer(),
-              if (d.totalSpeed > 0) ...[
-                _SpeedPill(d.totalSpeed),
-                const SizedBox(width: YfSpace.s),
-              ],
+              ListenableBuilder(
+                listenable: d.progress,
+                builder: (_, _) => d.totalSpeed > 0
+                    ? Padding(
+                        padding: const EdgeInsets.only(right: YfSpace.s),
+                        child: _SpeedPill(d.totalSpeed),
+                      )
+                    : const SizedBox(),
+              ),
               YfIconButton(
                 icon: Ph.books,
                 label: 'Library',
@@ -266,21 +277,29 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             ),
           ),
         if (active > 0) ...[
-          YfSection(
-            'Downloading',
-            note: [
-              if (working.isNotEmpty) '${working.length} of $active',
-              if (wide) fmt.speed(d.totalSpeed),
-            ].where((s) => s.isNotEmpty).join(', '),
-            trailing: hold == Hold.paused
-                ? null
-                : YfQuietButton(
-                    label: 'Pause all',
-                    icon: Ph.pause,
-                    expand: false,
-                    onPage: true,
-                    onTap: d.pauseAll,
-                  ),
+          ListenableBuilder(
+            listenable: d.progress,
+            builder: (context, _) {
+              final (at, of) = d.totalProgress;
+              return YfSection(
+                'Downloading',
+                note: [
+                  if (working.isNotEmpty) '${working.length} of $active',
+                  if (wide) fmt.speed(d.totalSpeed),
+                  // For what is under way: the queue behind it has no sizes.
+                  if (working.length > 1) fmt.eta(at, of, d.totalSpeed),
+                ].where((s) => s.isNotEmpty).join(', '),
+                trailing: hold == Hold.paused
+                    ? null
+                    : YfQuietButton(
+                        label: 'Pause all',
+                        icon: Ph.pause,
+                        expand: false,
+                        onPage: true,
+                        onTap: d.pauseAll,
+                      ),
+              );
+            },
           ),
           _tiles(context, working, hold),
           if (queue.length == 1) _tiles(context, queue, hold),
@@ -299,7 +318,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   )
                 : null,
           ),
-          _tiles(context, stopped, hold),
+          _tiles(context, stopped.take(30).toList(), hold),
+          if (stopped.length > 30)
+            Text(
+              'And ${stopped.length - 30} more.',
+              style: YfType.caption.copyWith(color: context.yf.inkSoft),
+            ),
         ],
         if (done.isNotEmpty) ...[
           YfSection(
@@ -455,13 +479,14 @@ class _LinkField extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.yf;
     final typed = controller.text.trim().isNotEmpty;
+    final search = typed && isSearch(controller.text);
     return YfField(
       controller: controller,
       focusNode: focus,
-      hint: 'Paste a link',
-      icon: Ph.linkSimple,
+      hint: 'Paste a link or search',
+      icon: search ? Ph.magnifyingGlass : Ph.linkSimple,
       onPage: true,
-      keyboard: TextInputType.url,
+      keyboard: TextInputType.webSearch,
       onSubmitted: (_) => onSubmit(),
       trailing: YfPress(
         onTap: typed ? onSubmit : onPaste,
@@ -470,7 +495,11 @@ class _LinkField extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
           child: Text(
-            typed ? 'Get it' : 'Paste',
+            search
+                ? 'Search'
+                : typed
+                ? 'Get it'
+                : 'Paste',
             style: YfType.strong.copyWith(
               color: typed ? c.onAccent : c.accentText,
             ),

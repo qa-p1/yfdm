@@ -21,6 +21,10 @@ class Notices {
   bool _asked = false;
 
   Future<void> start() async {
+    downloads
+      ..onDone = _onDone
+      ..onFailed = _onFailed
+      ..addListener(_ask);
     const darwin = DarwinInitializationSettings(
       requestAlertPermission: false,
       requestBadgePermission: false,
@@ -46,15 +50,18 @@ class Notices {
       // Some Linux desktops show no notifications. Downloads don't need them.
       return;
     }
-    downloads
-      ..onDone = _onDone
-      ..onFailed = _onFailed
-      ..addListener(_ask);
+    _ready = true;
+    _ask();
   }
+
+  bool _ready = false;
 
   /// Asks at the first download, when it is clear what it is for.
   void _ask() {
-    if (_asked || downloads.activeCount == 0 || !downloads.settings.notify)
+    if (!_ready ||
+        _asked ||
+        downloads.activeCount == 0 ||
+        !downloads.settings.notify)
       return;
     _asked = true;
     unawaited(
@@ -74,6 +81,7 @@ class Notices {
   }
 
   bool get _wanted =>
+      _ready &&
       downloads.settings.notify &&
       WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
 

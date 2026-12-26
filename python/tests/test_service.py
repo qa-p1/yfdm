@@ -5,6 +5,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import zipfile
 
@@ -48,13 +49,131 @@ class ServiceTest(unittest.TestCase):
         names = [p.PROVIDER_NAME for p in _jsc_providers.value.values()]
         self.assertIn('yfdm', names)
 
+    def _solver(self, answer):
+        """The provider with a player and an engine that [answer] stands for."""
+        from yt_dlp.extractor.youtube.jsc.provider import (
+            JsChallengeRequest, JsChallengeType, NChallengeInput, _jsc_providers)
+        svc = yfdm_service.Service(tempfile.mkdtemp())
+        seen = []
+
+        class Bridge:
+            def ask(self, op, timeout=0, script=''):
+                seen.append('new' if '"type": "player"' in script or '"type":"player"' in script else 'kept')
+                return json.dumps(answer(seen))
+
+        ie = svc._ydl(None, None, None).__enter__().get_info_extractor('Youtube')
+        ie._load_player = lambda *a, **k: 'var player;'
+        cls = next(p for p in _jsc_providers.value.values() if p.PROVIDER_NAME == 'yfdm')
+
+        def solve():
+            yfdm_service._local.bridge = Bridge()
+            from yt_dlp.extractor.youtube.pot._director import YoutubeIEContentProviderLogger
+            jcp = cls(ie, YoutubeIEContentProviderLogger(ie, 'test'), {})
+            asked = JsChallengeRequest(JsChallengeType.N, NChallengeInput('https://x.example/s/player/12345678/base.js', ['abc']))
+            return [r.response.output.results for r in jcp._real_bulk_solve([asked])]
+        return svc, seen, solve
+
+    GOOD = {'type': 'result', 'preprocessed_player': 'ready', 'responses': [{'type': 'result', 'data': {'abc': 'cba'}}]}
+
+    def test_links_at_once_prepare_the_player_once(self):
+        def slow(seen):
+            time.sleep(0.1)
+            return self.GOOD
+        svc, seen, solve = self._solver(slow)
+        out = []
+        ts = [threading.Thread(target=lambda: out.append(solve())) for _ in range(3)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(out, [[{'abc': 'cba'}]] * 3)
+        self.assertEqual(seen, ['new', 'kept', 'kept'])
+        self.assertEqual(len(yfdm_service._players(svc.data_dir)), 1)
+
+    def test_a_kept_player_that_fails_is_made_again(self):
+        svc, seen, solve = self._solver(
+            lambda seen: {'type': 'error', 'error': 'x'} if seen[-1] == 'kept' and seen.count('kept') == 1 else self.GOOD)
+        solve()
+        self.assertEqual(solve(), [{'abc': 'cba'}])
+        self.assertEqual(seen, ['new', 'kept', 'new'])
+
+    def _clients(self, *who, **how):
+        with self.svc._ydl(*(who or (None, None, None)), **how) as ydl:
+            ie = ydl.get_info_extractor('Youtube')
+            ie.initialize()
+            return ie._get_requested_clients('https://youtu.be/jNQXAC9IVRw', {}, False)
+
+    def test_youtube_needs_no_javascript_at_first(self):
+        from yt_dlp.extractor.youtube._base import INNERTUBE_CLIENTS
+        quick = self._clients()
+        self.assertEqual(quick, ['ios_producer', 'visionos'])
+        self.assertFalse(any(INNERTUBE_CLIENTS[c]['REQUIRE_JS_PLAYER'] for c in quick))
+        self.assertGreater(len(self._clients(every_player=True)), 2)
+
+    def test_who_signed_in_to_youtube_gets_players_that_know_it(self):
+        path = os.path.join(tempfile.mkdtemp(), 'c.txt')
+
+        def cookies(domain, name):
+            with open(path, 'w') as f:
+                f.write(f'# Netscape HTTP Cookie File\n.{domain}\tTRUE\t/\tTRUE\t4102444800\t{name}\tx\n')
+        cookies('instagram.com', 'sessionid')
+        self.assertEqual(self._clients(path, None, None), ['ios_producer', 'visionos'])
+        cookies('youtube.com', 'LOGIN_INFO')
+        self.assertGreater(len(self._clients(path, None, None)), 2)
+
+    def test_the_usual_players_have_the_second_go(self):
+        svc = yfdm_service.Service(tempfile.mkdtemp())
+        goes = []
+
+        def fail(text):
+            def probe(*_, every_player=False):
+                goes.append(every_player)
+                if not every_player:
+                    raise Exception(text)
+                return {'kind': 'media'}
+            return probe
+        svc._probe = fail('Sign in to confirm you’re not a bot')
+        self.assertEqual(svc.probe('https://www.youtube.com/watch?v=a'), {'kind': 'media'})
+        self.assertEqual(svc.probe('ytsearch5:a'), {'kind': 'media'})
+        self.assertEqual(goes, [False, True] * 2)
+        with self.assertRaises(Exception):
+            svc.probe('https://x.example/watch')
+        svc._probe = fail('The uploader has not made this video available in your country')
+        with self.assertRaises(Exception):
+            svc.probe('https://youtu.be/a')
+        self.assertEqual(goes, [False, True] * 2 + [False, False])
+
     def test_generic_page_finds_video(self):
         r = self.svc.probe(self.base + '/page')
         self.assertEqual(r['kind'], 'media')
         self.assertTrue(any(f['url'].endswith('/clip.mp4') for f in r['formats']))
 
+    def test_a_second_link_uses_the_same_session(self):
+        svc = yfdm_service.Service(tempfile.mkdtemp())
+        with svc._ydl(None, None, None) as first:
+            # Two at once never share one.
+            with svc._ydl(None, None, None) as second:
+                self.assertIsNot(first, second)
+        with svc._ydl(None, None, None) as again:
+            self.assertIn(again, (first, second))
+        with svc._ydl(None, None, 'http://127.0.0.1:1') as proxied:
+            self.assertNotIn(proxied, (first, second))
+        with self.assertRaises(ValueError):
+            with svc._ydl(None, None, None) as broken:
+                raise ValueError()
+        self.assertNotIn(broken, [e[2] for e in svc._idle])
+        svc._IDLE_FOR = -1
+        with svc._ydl(None, None, None) as fresh:
+            self.assertNotIn(fresh, (first, second))
+
+    def test_the_limit_belongs_to_one_link(self):
+        svc = yfdm_service.Service(tempfile.mkdtemp())
+        svc.probe(self.base + '/page', limit=3)
+        svc.probe(self.base + '/page')
+        self.assertEqual(len(svc._idle), 1)
+        self.assertEqual(svc._idle[0][2].params['playlistend'], yfdm_service.DEFAULT_LIST + 1)
+
     def test_classify(self):
-        self.assertEqual(yfdm_service.classify_error(Exception('ERROR: Sign in to confirm you are not a bot'))['code'], 'login')
+        self.assertEqual(yfdm_service.classify_error(Exception('ERROR: Sign in to confirm you’re not a bot'))['code'], 'busy')
+        self.assertEqual(yfdm_service.classify_error(Exception('ERROR: Sign in to confirm your age'))['code'], 'login')
         self.assertEqual(yfdm_service.classify_error(Exception('Unsupported URL: x'))['code'], 'unsupported')
         self.assertEqual(yfdm_service.classify_error(Exception('Video unavailable'))['code'], 'unavailable')
 

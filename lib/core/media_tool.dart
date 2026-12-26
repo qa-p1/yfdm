@@ -36,6 +36,11 @@ class Contents {
   final int subtitles;
   final int? height;
 
+  /// iPhone, iPad and Mac show these. Of any other they only play the sound.
+  bool get showsOnApple =>
+      video == null ||
+      const {'h264', 'hevc', 'mpeg4', 'mjpeg', 'prores'}.contains(video);
+
   factory Contents.fromStreams(double? duration, List<Map> streams) {
     String? codec(String type) {
       for (final s in streams) {
