@@ -1182,7 +1182,7 @@ class Downloads extends ChangeNotifier {
 
   /// Problems that often pass by themselves.
   static const _passing = {
-    'network', 'timeout', 'offline', 'unreachable', 'http', //
+    'network', 'timeout', 'offline', 'unreachable', 'http', 'busy', //
   };
 
   void _fail(DownloadItem i, Object error) {

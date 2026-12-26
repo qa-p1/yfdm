@@ -1087,6 +1087,7 @@ class _IssueCard extends StatelessWidget {
             children: [
               YfBadge(switch (i) {
                 Issue.signIn => Ph.userCircle,
+                Issue.busy => Ph.clock,
                 Issue.region => Ph.globe,
                 Issue.gone => Ph.ghost,
                 Issue.unreachable => Ph.wifiSlash,

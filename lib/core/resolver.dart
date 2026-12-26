@@ -116,6 +116,7 @@ String hostLabel(String url) {
 
 Issue issueFor(String code) => switch (code) {
   'login' => Issue.signIn,
+  'busy' => Issue.busy,
   'geo' => Issue.region,
   'unavailable' => Issue.gone,
   'protected' => Issue.protected,
@@ -136,6 +137,11 @@ String _nameOf(String url) {
       Uri.tryParse(url)?.pathSegments.where((s) => s.isNotEmpty).toList() ?? [];
   return segs.isEmpty ? hostLabel(url) : segs.last;
 }
+
+bool isYouTube(String url) => RegExp(
+  r'^https?://((www|m|music)\.)?(youtube(-nocookie)?\.com|youtu\.be)/',
+  caseSensitive: false,
+).hasMatch(url);
 
 class Resolver {
   Resolver({this.useExtractor = true, Engine? engine})
@@ -196,7 +202,9 @@ class Resolver {
     int? limit,
     bool fresh = false,
   }) async {
-    final rustFuture = searchedWords(url) != null
+    // The page of a video there has nothing the extractor doesn't find, and
+    // YouTube counts how often it is asked.
+    final rustFuture = searchedWords(url) != null || isYouTube(url)
         ? Future<rt.LinkProbe?>.value()
         : rust
               .linkProbe(url: url)

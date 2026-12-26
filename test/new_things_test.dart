@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:yfdm/core/downloads.dart';
 import 'package:yfdm/core/engine.dart';
+import 'package:yfdm/core/extractor.dart';
 import 'package:yfdm/core/models.dart';
 import 'package:yfdm/core/recipe.dart';
 import 'package:yfdm/core/resolver.dart';
@@ -32,6 +33,15 @@ class _Counting extends Resolver {
     await settle(5);
     return answer(url, limit);
   }
+}
+
+/// The extractor fails with an error of this kind.
+class _Failing extends Resolver {
+  _Failing(this.code) : super(engine: FakeEngine('/tmp'));
+  String code;
+  @override
+  Future<Map<String, Object?>> ask(String url, int? limit) =>
+      Future.error(ExtractorError(code, 'x'));
 }
 
 /// The extractor says of every link that it leads to itself.
@@ -118,6 +128,23 @@ void main() {
         .timeout(const Duration(seconds: 5));
     expect(out.kind, LinkKind.problem);
     expect(r.asked, 4);
+  });
+
+  test('turned away by YouTube is no reason to sign in', () async {
+    const url = 'https://www.youtube.com/shorts/abc';
+    final r = await _Failing('busy').resolve(url);
+    expect((r.kind, r.issue), (LinkKind.problem, Issue.busy));
+    // The page's own pictures are not what anyone came for.
+    expect(r.images, isEmpty);
+    expect((await _Failing('login').resolve(url)).issue, Issue.signIn);
+    expect(isYouTube('https://youtu.be/a'), isTrue);
+    expect(isYouTube('https://m.youtube.com/watch?v=a'), isTrue);
+    expect(isYouTube('https://notyoutube.com/a'), isFalse);
+
+    rig.resolver.results[url] = r;
+    d().addLinks([const PlaylistEntry(title: 'a', url: url)]);
+    await settle();
+    expect(d().items.single.isRetrying, isTrue, reason: 'it passes by itself');
   });
 
   test('problems and half a list are looked at again', () async {

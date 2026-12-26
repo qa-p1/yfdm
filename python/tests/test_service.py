@@ -95,18 +95,51 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(solve(), [{'abc': 'cba'}])
         self.assertEqual(seen, ['new', 'kept', 'new'])
 
-    def test_a_search_prepares_the_player(self):
-        svc = yfdm_service.Service(tempfile.mkdtemp())
-        asked = []
+    def _clients(self, *who, **how):
+        with self.svc._ydl(*(who or (None, None, None)), **how) as ydl:
+            ie = ydl.get_info_extractor('Youtube')
+            ie.initialize()
+            return ie._get_requested_clients('https://youtu.be/jNQXAC9IVRw', {}, False)
 
-        def probe(url, **_):
-            asked.append(url)
-            return {'kind': 'playlist', 'entries': [{'url': 'first'}, {'url': 'second'}]}
-        svc.probe = probe
-        svc.dispatch({'op': 'probe', 'url': 'ytsearch5:boats'}, None)
-        svc.dispatch({'op': 'probe', 'url': 'https://x.example/list'}, None)
-        time.sleep(0.1)
-        self.assertEqual(sorted(asked), ['first', 'https://x.example/list', 'ytsearch5:boats'])
+    def test_youtube_needs_no_javascript_at_first(self):
+        from yt_dlp.extractor.youtube._base import INNERTUBE_CLIENTS
+        quick = self._clients()
+        self.assertEqual(quick, ['ios_producer', 'visionos'])
+        self.assertFalse(any(INNERTUBE_CLIENTS[c]['REQUIRE_JS_PLAYER'] for c in quick))
+        self.assertGreater(len(self._clients(every_player=True)), 2)
+
+    def test_who_signed_in_to_youtube_gets_players_that_know_it(self):
+        path = os.path.join(tempfile.mkdtemp(), 'c.txt')
+
+        def cookies(domain, name):
+            with open(path, 'w') as f:
+                f.write(f'# Netscape HTTP Cookie File\n.{domain}\tTRUE\t/\tTRUE\t4102444800\t{name}\tx\n')
+        cookies('instagram.com', 'sessionid')
+        self.assertEqual(self._clients(path, None, None), ['ios_producer', 'visionos'])
+        cookies('youtube.com', 'LOGIN_INFO')
+        self.assertGreater(len(self._clients(path, None, None)), 2)
+
+    def test_the_usual_players_have_the_second_go(self):
+        svc = yfdm_service.Service(tempfile.mkdtemp())
+        goes = []
+
+        def fail(text):
+            def probe(*_, every_player=False):
+                goes.append(every_player)
+                if not every_player:
+                    raise Exception(text)
+                return {'kind': 'media'}
+            return probe
+        svc._probe = fail('Sign in to confirm you’re not a bot')
+        self.assertEqual(svc.probe('https://www.youtube.com/watch?v=a'), {'kind': 'media'})
+        self.assertEqual(svc.probe('ytsearch5:a'), {'kind': 'media'})
+        self.assertEqual(goes, [False, True] * 2)
+        with self.assertRaises(Exception):
+            svc.probe('https://x.example/watch')
+        svc._probe = fail('The uploader has not made this video available in your country')
+        with self.assertRaises(Exception):
+            svc.probe('https://youtu.be/a')
+        self.assertEqual(goes, [False, True] * 2 + [False, False])
 
     def test_generic_page_finds_video(self):
         r = self.svc.probe(self.base + '/page')
@@ -139,7 +172,8 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(svc._idle[0][2].params['playlistend'], yfdm_service.DEFAULT_LIST + 1)
 
     def test_classify(self):
-        self.assertEqual(yfdm_service.classify_error(Exception('ERROR: Sign in to confirm you are not a bot'))['code'], 'login')
+        self.assertEqual(yfdm_service.classify_error(Exception('ERROR: Sign in to confirm you’re not a bot'))['code'], 'busy')
+        self.assertEqual(yfdm_service.classify_error(Exception('ERROR: Sign in to confirm your age'))['code'], 'login')
         self.assertEqual(yfdm_service.classify_error(Exception('Unsupported URL: x'))['code'], 'unsupported')
         self.assertEqual(yfdm_service.classify_error(Exception('Video unavailable'))['code'], 'unavailable')
 

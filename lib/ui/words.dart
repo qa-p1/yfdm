@@ -10,6 +10,7 @@ import 'fmt.dart' as fmt;
 /// One line for a problem and what to do about it.
 String problem(String? kind) => switch (kind) {
   'login' || 'signIn' => 'This needs a sign-in',
+  'busy' => 'YouTube turned yfdm away for now',
   'geo' || 'region' => 'Not available in your country',
   'unavailable' || 'gone' => 'It was removed or is private',
   'protected' => 'It is copy-protected and can\'t be saved',
@@ -28,6 +29,7 @@ String problem(String? kind) => switch (kind) {
 /// Longer help for the sheet of a failed link.
 String problemHelp(Issue i) => switch (i) {
   Issue.signIn => 'The site only shows this to people who are signed in. Sign in and yfdm tries again.',
+  Issue.busy => 'YouTube does this now and then, and it passes. Try again in a moment, or switch between Wi-Fi and mobile data.',
   Issue.region =>
     'The site blocks your country. A proxy in Settings, Network may help.',
   Issue.gone => 'The site says it was removed, or only some people can see it.',
@@ -38,6 +40,7 @@ String problemHelp(Issue i) => switch (i) {
 
 String issueTitle(Issue i) => switch (i) {
   Issue.signIn => 'Sign in to see this',
+  Issue.busy => 'YouTube turned yfdm away',
   Issue.region => 'Not available in your country',
   Issue.gone => 'It isn\'t there any more',
   Issue.unreachable => 'The site can\'t be reached',

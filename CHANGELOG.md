@@ -16,7 +16,8 @@ Faster downloads, a lighter app and many new things to do. The look is the same.
 - Progress redraws only what changed, start-up steps run side by side, and cover pictures are kept on the device.
 
 **Fixed**
-- YouTube links no longer stop at "Getting the link ready". The part that reads YouTube's player never finished its work, so every link started over; now it does, and keeps the result for the links after it.
+- YouTube links no longer stop at "Getting the link ready". yfdm first asks YouTube in a way that needs no slow unlocking. The old way works again too, and is the second try.
+- YouTube videos no longer ask for a sign-in they don't need. When YouTube turns yfdm away all the same, yfdm says so and tries again by itself.
 - iPhone, iPad and Mac get a video they can show. Some sites send their sharpest copy in a format (VP9 or AV1) that only plays its sound there. Those can still be picked, and say so.
 - Save to Photos on iPhone asks only to add, and says why when a file isn't taken.
 - When a site refuses a fresh address twice, the same video is fetched as a stream.

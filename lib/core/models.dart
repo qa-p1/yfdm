@@ -262,7 +262,7 @@ class Chapter {
 enum LinkKind { media, file, page, playlist, problem }
 
 /// Why a link could not give us media, in the user's terms.
-enum Issue { signIn, region, gone, unreachable, nothingFound, protected }
+enum Issue { signIn, region, gone, unreachable, nothingFound, protected, busy }
 
 class LinkResult {
   const LinkResult({

@@ -133,11 +133,13 @@ def _handle(bridge: Bridge, service: 'Service', msg: dict) -> None:
 # ---------------------------------------------------------------------------
 
 _ERROR_RULES = [
+    # Not about the video: YouTube takes this connection for a program for now.
+    ('busy', ('not a bot', 'failed to extract any player response', 'your ip is likely being blocked')),
     ('protected', ('drm protected', 'drm-protected', 'is drm')),
     ('login', ('sign in', 'log in', 'login', 'logged-in', 'cookies', 'private', 'members-only',
-               'age-restricted', 'confirm your age', 'inappropriate for some users', 'rate-limit',
-               'not a bot')),
-    ('geo', ('not available in your country', 'geo restrict', 'geo-restrict', 'your location')),
+               'age-restricted', 'confirm your age', 'inappropriate for some users', 'rate-limit')),
+    ('geo', ('not available in your country', 'video available in your country', 'geo restrict',
+             'geo-restrict', 'your location')),
     ('unavailable', ('video unavailable', 'has been removed', 'does not exist', 'no longer available',
                      'deleted', 'not found', 'http error 404', 'premieres in', 'this live event')),
     ('unsupported', ('unsupported url', 'no video formats found', 'no media found',
@@ -166,6 +168,24 @@ def _clean(text: str) -> str:
 # ---------------------------------------------------------------------------
 # JS challenge provider (YouTube): solved by the app's embedded QuickJS
 # ---------------------------------------------------------------------------
+
+# YouTube often asks its usual players for a sign-in when none is needed. These
+# mostly get an answer all the same, up to 4K and in the formats every device
+# plays, and need no JavaScript, which takes a phone many seconds. The usual ones
+# are for when these fail, and for people who did sign in.
+QUICK_PLAYERS = ('ios_producer', 'visionos')
+
+_YOUTUBE = re.compile(r'https?://(?:[\w-]+\.)?(?:youtube(?:-nocookie)?\.com|youtu\.be)/', re.I)
+
+
+def _signed_in(cookies: str | None) -> bool:
+    """Whether a cookie file holds a sign-in to YouTube."""
+    try:
+        with open(cookies or '', encoding='utf-8', errors='replace') as f:
+            return any('youtube.com' in line and 'LOGIN_INFO' in line for line in f)
+    except OSError:
+        return False
+
 
 _JCP_REGISTERED = False
 
@@ -373,12 +393,8 @@ class Service:
     def dispatch(self, msg: dict, bridge: Bridge):
         op = msg.get('op')
         if op == 'probe':
-            url = str(msg['url'])
-            who = {k: msg.get(k) for k in ('cookies', 'browser', 'proxy')}
-            out = self.probe(url, limit=msg.get('limit'), **who)
-            if url.startswith('ytsearch') and out.get('entries'):
-                self._get_ready(bridge, out['entries'][0]['url'], who)
-            return out
+            return self.probe(str(msg['url']), cookies=msg.get('cookies'), browser=msg.get('browser'),
+                              proxy=msg.get('proxy'), limit=msg.get('limit'))
         if op == 'download':
             return self.download(msg, bridge)
         if op == 'cancel':
@@ -396,7 +412,7 @@ class Service:
     # -- probing ------------------------------------------------------------
 
     def _ydl_params(self, cookies: str | None = None, browser: str | None = None,
-                    proxy: str | None = None, **extra) -> dict:
+                    proxy: str | None = None, every_player: bool = False, **extra) -> dict:
         params = {
             'quiet': True,
             'no_warnings': True,
@@ -409,6 +425,8 @@ class Service:
             'retries': 2,
             'cachedir': os.path.join(self.data_dir, 'cache'),
             'check_formats': False,
+            'extractor_args': {'youtube': {'player_client': [*QUICK_PLAYERS, *(
+                ['default'] if every_player or browser or _signed_in(cookies) else [])]}},
         }
         if cookies and os.path.exists(cookies):
             params['cookiefile'] = cookies
@@ -426,7 +444,7 @@ class Service:
     _IDLE_MAX = 4
 
     @contextmanager
-    def _ydl(self, cookies: str | None, browser: str | None, proxy: str | None):
+    def _ydl(self, cookies: str | None, browser: str | None, proxy: str | None, every_player: bool = False):
         from yt_dlp import YoutubeDL
 
         def stamp():
@@ -435,7 +453,7 @@ class Service:
             except OSError:
                 return None
 
-        key = (cookies, stamp(), browser, proxy)
+        key = (cookies, stamp(), browser, proxy, every_player)
         now = time.monotonic()
         ydl, old = None, []
         with self._idle_lock:
@@ -451,7 +469,7 @@ class Service:
         for o in old:
             _close(o)
         if ydl is None:
-            ydl, since = YoutubeDL(self._ydl_params(cookies, browser, proxy)), now
+            ydl, since = YoutubeDL(self._ydl_params(cookies, browser, proxy, every_player)), now
         try:
             yield ydl
         except BaseException:
@@ -469,9 +487,18 @@ class Service:
 
     def probe(self, url: str, cookies: str | None = None, browser: str | None = None,
               proxy: str | None = None, limit: int | None = None) -> dict:
+        try:
+            return self._probe(url, cookies, browser, proxy, limit)
+        except Exception as e:  # noqa: BLE001 - the second go says what is wrong
+            youtube = _YOUTUBE.match(url) or url.startswith('ytsearch')
+            if not youtube or classify_error(e)['code'] in ('geo', 'network', 'protected'):
+                raise
+        return self._probe(url, cookies, browser, proxy, limit, every_player=True)
+
+    def _probe(self, url, cookies, browser, proxy, limit, every_player=False) -> dict:
         # One more than asked for tells us whether the list goes on.
         limit = int(limit or DEFAULT_LIST)
-        with self._ydl(cookies, browser, proxy) as ydl:
+        with self._ydl(cookies, browser, proxy, every_player) as ydl:
             ydl.params['playlistend'] = limit + 1
             info = ydl.extract_info(url, download=False)
             info = ydl.sanitize_info(info)
@@ -480,22 +507,6 @@ class Service:
             out['more'] = len(out['entries']) > limit
             out['entries'] = out['entries'][:limit]
         return out
-
-    def _get_ready(self, bridge: Bridge, url: str, who: dict) -> None:
-        """After a search a download is likely: prepare YouTube's player while
-        the results are being read, unless that was done lately."""
-        newest = next(iter(_players(self.data_dir)), None)
-        if newest and time.time() - os.path.getmtime(newest) < 86400:
-            return
-
-        def work():
-            _local.bridge = bridge
-            try:
-                self.probe(url, **who)
-            except Exception:  # noqa: BLE001 - only a head start
-                pass
-
-        threading.Thread(target=work, daemon=True).start()
 
     # -- downloading (fallback for protocols the app engine does not speak) --
 
