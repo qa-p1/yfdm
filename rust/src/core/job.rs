@@ -37,7 +37,8 @@ pub struct Engine {
 impl Engine {
     pub fn new(data_dir: PathBuf) -> Result<Arc<Self>> {
         std::fs::create_dir_all(data_dir.join("jobs"))?;
-        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().thread_name("yfdm").build()?;
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(cores.clamp(4, 8)).enable_all().thread_name("yfdm").build()?;
         Ok(Arc::new(Self { data_dir, rt, jobs: Mutex::default(), sink: Mutex::default(), limit: Arc::default() }))
     }
 
@@ -164,7 +165,7 @@ impl Engine {
                 cancel: cancel.child_token(),
                 counter: Default::default(),
                 limits: vec![self.limit.clone(), limit.clone()],
-                connections: spec.connections.clamp(1, 16) as usize,
+                connections: (spec.connections as usize).clamp(1, super::net::MAX_CONNECTIONS),
                 finish: finish.clone(),
             })
             .collect();

@@ -1,3 +1,4 @@
+pub mod files;
 pub mod http_dl;
 pub mod job;
 pub mod js;

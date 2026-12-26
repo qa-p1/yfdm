@@ -115,3 +115,11 @@ pub struct StreamVariant {
     pub codecs: Option<String>,
     pub audio_url: Option<String>,
 }
+
+/// Checksums of a file, in lowercase hex.
+#[derive(Debug, Clone)]
+pub struct FileSums {
+    pub md5: String,
+    pub sha1: String,
+    pub sha256: String,
+}

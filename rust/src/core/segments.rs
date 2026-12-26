@@ -1,11 +1,11 @@
 //! Streams delivered in pieces: HLS playlists (with AES-128) and DASH
 //! fragment lists. Pieces are fetched several at a time and written in order.
 
-use super::net::{dl_client, page_client, status_error, with_headers, NetError};
+use super::net::{dl_client, MAX_CONNECTIONS, page_client, retry_after, status_error, with_headers, NetError};
 use super::progress::Ctl;
-use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
+use aes::cipher::{block_padding::Pkcs7, BlockModeDecrypt, KeyIvInit};
 use anyhow::{anyhow, bail, Context, Result};
-use futures::{stream, StreamExt};
+use futures::{stream, FutureExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Write;
@@ -205,7 +205,20 @@ fn state_path(dest: &Path) -> PathBuf {
     PathBuf::from(format!("{}.state", dest.display()))
 }
 
-async fn get_bytes(seg: &Segment, headers: &[(String, String)], ctl: &Ctl) -> Result<Vec<u8>> {
+/// Bytes shown as progress that are taken back when they turn out useless.
+struct Shown<'a> {
+    ctl: &'a Ctl,
+    bytes: u64,
+}
+
+impl Drop for Shown<'_> {
+    fn drop(&mut self) {
+        self.ctl.counter.sub(self.bytes);
+    }
+}
+
+/// `count` shows the bytes as progress while they arrive.
+async fn get_bytes(seg: &Segment, headers: &[(String, String)], ctl: &Ctl, count: bool) -> Result<Vec<u8>> {
     let mut attempt = 0u32;
     loop {
         attempt += 1;
@@ -213,51 +226,59 @@ async fn get_bytes(seg: &Segment, headers: &[(String, String)], ctl: &Ctl) -> Re
         if let Some((len, off)) = seg.range {
             rb = rb.header("Range", format!("bytes={}-{}", off, off + len - 1));
         }
-        let res: Result<Vec<u8>> = async {
-            let resp = rb.send().await?;
+        let mut out = Vec::new();
+        let mut shown = Shown { ctl, bytes: 0 };
+        let mut wait = Duration::ZERO;
+        let res: Result<()> = async {
+            let mut resp = tokio::select! {
+                _ = ctl.cancel.cancelled() => bail!(NetError::Stopped),
+                r = rb.send() => r?,
+            };
             let status = resp.status().as_u16();
             if !(200..300).contains(&status) {
+                wait = retry_after(&resp).unwrap_or_default();
                 bail!(status_error(status));
             }
-            let mut out = Vec::with_capacity(resp.content_length().unwrap_or(0) as usize);
-            let mut body = resp.bytes_stream();
+            out.reserve(resp.content_length().unwrap_or(0).min(64 << 20) as usize);
             loop {
-                tokio::select! {
+                let next = tokio::select! {
                     _ = ctl.cancel.cancelled() => bail!(NetError::Stopped),
-                    next = body.next() => match next {
-                        Some(b) => {
-                            let b = b?;
-                            out.extend_from_slice(&b);
-                            ctl.throttle(b.len()).await;
-                        }
-                        None => break,
-                    }
+                    next = resp.chunk() => next?,
+                };
+                let Some(b) = next else { return Ok(()) };
+                out.extend_from_slice(&b);
+                if count {
+                    ctl.counter.add(b.len() as u64);
+                    shown.bytes += b.len() as u64;
                 }
+                ctl.throttle(b.len()).await;
             }
-            Ok(out)
         }
         .await;
-        match res {
-            Ok(b) => return Ok(b),
-            Err(e) => {
-                let fatal = matches!(e.downcast_ref::<NetError>(), Some(NetError::Stopped) | Some(NetError::Expired(_)) | Some(NetError::Status(404)));
-                if fatal || attempt >= 6 {
-                    return Err(e);
-                }
-                tokio::select! {
-                    _ = ctl.cancel.cancelled() => bail!(NetError::Stopped),
-                    _ = tokio::time::sleep(Duration::from_millis(300 * 2u64.pow(attempt.min(5)))) => {}
-                }
-            }
+        let Err(e) = res else {
+            shown.bytes = 0;
+            return Ok(out);
+        };
+        drop(shown);
+        let fatal = matches!(e.downcast_ref::<NetError>(), Some(NetError::Stopped) | Some(NetError::Expired(_)) | Some(NetError::Status(404)));
+        if fatal || attempt >= 6 {
+            return Err(e);
+        }
+        tokio::select! {
+            _ = ctl.cancel.cancelled() => bail!(NetError::Stopped),
+            _ = tokio::time::sleep(wait.max(Duration::from_millis(300 * 2u64.pow(attempt.min(5) - 1)))) => {}
         }
     }
 }
 
-fn decrypt(data: Vec<u8>, key: &[u8], iv: [u8; 16]) -> Result<Vec<u8>> {
+fn decrypt(mut data: Vec<u8>, key: &[u8], iv: [u8; 16]) -> Result<Vec<u8>> {
     let k: [u8; 16] = key.try_into().map_err(|_| anyhow!("bad key length"))?;
-    Aes128CbcDec::new(&k.into(), &iv.into())
-        .decrypt_padded_vec_mut::<Pkcs7>(&data)
-        .map_err(|_| anyhow!("could not decrypt segment"))
+    let len = Aes128CbcDec::new(&k.into(), &iv.into())
+        .decrypt_padded::<Pkcs7>(&mut data)
+        .map_err(|_| anyhow!("could not decrypt segment"))?
+        .len();
+    data.truncate(len);
+    Ok(data)
 }
 
 fn seq_iv(seq: u64) -> [u8; 16] {
@@ -269,19 +290,81 @@ fn seq_iv(seq: u64) -> [u8; 16] {
 type Keys = Arc<Mutex<HashMap<String, Vec<u8>>>>;
 
 /// One piece, decrypted when the playlist says it is encrypted.
-async fn fetch_piece(seg: &Segment, headers: &[(String, String)], keys: &Keys, ctl: &Ctl) -> Result<Vec<u8>> {
-    let data = get_bytes(seg, headers, ctl).await?;
+async fn fetch_piece(seg: &Segment, headers: &[(String, String)], keys: &Keys, ctl: &Ctl, count: bool) -> Result<Vec<u8>> {
+    let data = get_bytes(seg, headers, ctl, count).await?;
     let Some(k) = &seg.key else { return Ok(data) };
     let cached = keys.lock().unwrap().get(&k.url).cloned();
     let key = match cached {
         Some(key) => key,
         None => {
-            let key = get_bytes(&Segment { url: k.url.clone(), range: None, key: None, seq: 0 }, headers, ctl).await?;
+            let key = get_bytes(&Segment { url: k.url.clone(), range: None, key: None, seq: 0 }, headers, ctl, false).await?;
             keys.lock().unwrap().insert(k.url.clone(), key.clone());
             key
         }
     };
-    decrypt(data, &key, k.iv.unwrap_or_else(|| seq_iv(seg.seq)))
+    let iv = k.iv.unwrap_or_else(|| seq_iv(seg.seq));
+    tokio::task::block_in_place(|| decrypt(data, &key, iv))
+}
+
+/// How long pieces of this stream usually take: (how many, seconds in all).
+type Usual = Arc<Mutex<(u32, f64)>>;
+
+/// One piece; when it takes far longer than the others did, it is asked for
+/// again on another connection, and the first answer counts.
+async fn fetch_soon(seg: &Segment, headers: &[(String, String)], keys: &Keys, ctl: &Ctl, count: bool, usual: &Usual) -> Result<Vec<u8>> {
+    let began = std::time::Instant::now();
+    let one = std::pin::pin!(fetch_piece(seg, headers, keys, ctl, count));
+    let late = async {
+        loop {
+            let (n, all) = *usual.lock().unwrap();
+            if n >= 3 && began.elapsed().as_secs_f64() > (4.0 * all / n as f64).max(2.0) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        // The first one shows its bytes already.
+        fetch_piece(seg, headers, keys, ctl, false).await
+    };
+    let r = match futures::future::select(one, std::pin::pin!(late)).await {
+        futures::future::Either::Left((r, _)) => r,
+        futures::future::Either::Right((Ok(b), _)) => {
+            if count {
+                ctl.counter.add(b.len() as u64);
+            }
+            Ok(b)
+        }
+        futures::future::Either::Right((Err(_), one)) => one.await,
+    };
+    if r.is_ok() {
+        let mut u = usual.lock().unwrap();
+        *u = (u.0 + 1, u.1 + began.elapsed().as_secs_f64());
+    }
+    r
+}
+
+/// The pieces in order, several on their way at a time. One that takes long
+/// does not stop the next ones from starting; those wait in memory.
+fn pieces(segs: Vec<Segment>, headers: &[(String, String)], ctl: &Ctl, count: bool) -> impl futures::Stream<Item = Result<Vec<u8>>> {
+    let n = ctl.connections.clamp(1, MAX_CONNECTIONS);
+    let places = Arc::new(tokio::sync::Semaphore::new(n));
+    let keys: Keys = Arc::default();
+    let usual: Usual = Arc::default();
+    let headers: Arc<[(String, String)]> = headers.into();
+    // Dropping the stream stops what is still under way.
+    let gone = ctl.cancel.child_token();
+    let ctl = Ctl { cancel: gone.clone(), ..ctl.clone() };
+    let guard = gone.drop_guard();
+    stream::iter(segs)
+        .map(move |seg| {
+            let _ = &guard;
+            let (places, keys, headers, ctl, usual) = (places.clone(), keys.clone(), headers.clone(), ctl.clone(), usual.clone());
+            let task = tokio::spawn(async move {
+                let _place = places.acquire_owned().await?;
+                fetch_soon(&seg, &headers, &keys, &ctl, count, &usual).await
+            });
+            async move { task.await? }
+        })
+        .buffered(n * 2)
 }
 
 /// Record a live stream until it ends or `ctl.finish` asks to stop. Starts with
@@ -302,18 +385,21 @@ pub async fn record(url: &str, headers: &[(String, String)], dest: &Path, ctl: &
     std::io::Seek::seek(&mut file, std::io::SeekFrom::End(0))?;
     if st.bytes == 0 {
         if let Some(init) = &plan.init {
-            let b = get_bytes(init, headers, ctl).await?;
+            let b = get_bytes(init, headers, ctl, false).await?;
             file.write_all(&b)?;
             st.bytes = b.len() as u64;
         }
     }
     ctl.counter.set_done(st.bytes);
-    let keys: Keys = Arc::default();
     let mut misses = 0;
     loop {
         let from = st.seq.unwrap_or(0);
-        for seg in plan.segments.iter().filter(|s| s.seq >= from) {
-            match fetch_piece(seg, headers, &keys, ctl).await {
+        let new: Vec<Segment> = plan.segments.iter().filter(|s| s.seq >= from).cloned().collect();
+        let numbers: Vec<u64> = new.iter().map(|s| s.seq).collect();
+        let mut fetched = std::pin::pin!(pieces(new, headers, ctl, false));
+        for seq in numbers {
+            let Some(got) = fetched.next().await else { break };
+            match got {
                 Ok(b) => {
                     file.write_all(&b)?;
                     st.bytes += b.len() as u64;
@@ -328,7 +414,7 @@ pub async fn record(url: &str, headers: &[(String, String)], dest: &Path, ctl: &
                 Err(e) if st.bytes == 0 => return Err(e),
                 Err(_) => {}
             }
-            st.seq = Some(seg.seq + 1);
+            st.seq = Some(seq + 1);
             save(dest, &st);
             if ctl.finish.is_cancelled() {
                 break;
@@ -385,7 +471,7 @@ pub async fn download(plan: &Plan, headers: &[(String, String)], dest: &Path, ct
         st = State::default();
         let mut f = std::fs::File::create(dest)?;
         if let Some(init) = &plan.init {
-            let b = get_bytes(init, headers, ctl).await?;
+            let b = get_bytes(init, headers, ctl, false).await?;
             f.write_all(&b)?;
             st.bytes = b.len() as u64;
         }
@@ -393,16 +479,9 @@ pub async fn download(plan: &Plan, headers: &[(String, String)], dest: &Path, ct
     };
     ctl.counter.set_done(st.bytes);
 
-    let keys: Keys = Arc::default();
     let total_pieces = plan.segments.len();
-    let todo: Vec<Segment> = plan.segments[st.next.min(total_pieces)..].to_vec();
-    let mut fetched = stream::iter(todo.into_iter().map(|seg| {
-        let keys = keys.clone();
-        let ctl = ctl.clone();
-        let headers = headers.to_vec();
-        async move { fetch_piece(&seg, &headers, &keys, &ctl).await }
-    }))
-    .buffered(ctl.connections.clamp(1, 16));
+    let todo = plan.segments[st.next.min(total_pieces)..].to_vec();
+    let mut fetched = std::pin::pin!(pieces(todo, headers, ctl, true));
 
     let mut written_pieces = st.next;
     loop {
@@ -412,33 +491,36 @@ pub async fn download(plan: &Plan, headers: &[(String, String)], dest: &Path, ct
         };
         match next {
             None => {
-                file.flush()?;
+                // What is complete already need not be fetched again.
+                while let Some(Some(Ok(bytes))) = fetched.next().now_or_never() {
+                    tokio::task::block_in_place(|| file.write_all(&bytes))?;
+                    st.next += 1;
+                    st.bytes += bytes.len() as u64;
+                }
+                ctl.counter.set_done(st.bytes);
                 save(dest, &st);
                 bail!(NetError::Stopped);
             }
             Some(None) => break,
             Some(Some(Err(e))) => {
-                file.flush()?;
                 save(dest, &st);
                 return Err(e);
             }
             Some(Some(Ok(bytes))) => {
-                file.write_all(&bytes)?;
+                tokio::task::block_in_place(|| file.write_all(&bytes))?;
                 written_pieces += 1;
                 st.next = written_pieces;
                 st.bytes += bytes.len() as u64;
-                ctl.counter.set_done(st.bytes);
                 // Estimate the total from the average piece so far.
                 let avg = st.bytes / written_pieces.max(1) as u64;
-                ctl.counter.set_total(avg * total_pieces as u64);
+                ctl.counter.set_total((avg * total_pieces as u64).max(ctl.counter.done()));
                 if written_pieces % 8 == 0 {
-                    file.flush()?;
                     save(dest, &st);
                 }
             }
         }
     }
-    file.flush()?;
+    ctl.counter.set_done(st.bytes);
     ctl.counter.set_total(st.bytes);
     let _ = std::fs::remove_file(state_path(dest));
     Ok(())
@@ -463,7 +545,7 @@ pub fn plan_from_urls(init: Option<String>, urls: Vec<String>) -> Plan {
 mod tests {
     use super::*;
     use crate::core::testserver::{serve_routes, Behavior};
-    use aes::cipher::BlockEncryptMut;
+    use aes::cipher::BlockModeEncrypt;
 
     type Enc = cbc::Encryptor<aes::Aes128>;
 
@@ -511,7 +593,7 @@ mod tests {
         for i in 0..20u64 {
             let plain: Vec<u8> = (0..(1000 + i as usize * 37)).map(|j| ((i as usize + j) % 256) as u8).collect();
             expect.extend_from_slice(&plain);
-            let enc = Enc::new(&key.into(), &seq_iv(3 + i).into()).encrypt_padded_vec_mut::<Pkcs7>(&plain);
+            let enc = Enc::new(&key.into(), &seq_iv(3 + i).into()).encrypt_padded_vec::<Pkcs7>(&plain);
             routes.insert(format!("/s{i}.m4s"), (enc, "video/mp4".to_string()));
             list.push_str(&format!("#EXTINF:2,\n/s{i}.m4s\n"));
         }
@@ -527,6 +609,23 @@ mod tests {
         download(&plan, &[], &dest, &ctl).await.unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), expect);
         assert_eq!(ctl.counter.total(), expect.len() as u64);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_crawling_piece_is_asked_for_again() {
+        let routes: HashMap<_, _> = (0..12u8).map(|i| (format!("/p{i}"), (vec![i; 800_000], "video/mp4".to_string()))).collect();
+        // At 80 KB a second this one alone takes ten seconds.
+        let srv = serve_routes(routes, Behavior { slow_request: Some(9), ..Default::default() }).await;
+        let plan = plan_from_urls(None, (0..12).map(|i| srv.url(&format!("/p{i}"))).collect());
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("o");
+        let ctl = Ctl { connections: 2, ..Ctl::new() };
+        let t = std::time::Instant::now();
+        download(&plan, &[], &dest, &ctl).await.unwrap();
+        assert!(t.elapsed().as_secs_f64() < 5.0, "took {:?}", t.elapsed());
+        let want: Vec<u8> = (0..12u8).flat_map(|i| vec![i; 800_000]).collect();
+        assert!(std::fs::read(&dest).unwrap() == want);
+        assert_eq!(ctl.counter.done(), want.len() as u64, "nothing is counted twice");
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -573,7 +672,8 @@ mod tests {
         let ctl = Ctl::new();
         let c2 = ctl.clone();
         tokio::spawn(async move {
-            while c2.counter.done() < 4096 * 10 {
+            // Pieces still on their way count too, six at a time.
+            while c2.counter.done() < 4096 * 16 {
                 tokio::time::sleep(Duration::from_millis(2)).await;
             }
             c2.cancel.cancel();

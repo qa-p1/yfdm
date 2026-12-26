@@ -29,7 +29,7 @@ fn main() {
             live: false,
         })
         .collect();
-    let spec = JobSpec { id: s(&j["id"]), dir: s(&j["dir"]), stem: s(&j["stem"]), ext: s(&j["ext"]), parts, mux: j["mux"].as_bool().unwrap_or(false), keep_parts: false, connections: 6, speed_limit: 0 };
+    let spec = JobSpec { id: s(&j["id"]), dir: s(&j["dir"]), stem: s(&j["stem"]), ext: s(&j["ext"]), parts, mux: j["mux"].as_bool().unwrap_or(false), keep_parts: false, connections: j["connections"].as_u64().unwrap_or(6) as u32, speed_limit: 0 };
     let work = std::env::temp_dir().join("yfdm-fetch");
     let engine = Engine::new(work).unwrap();
     let (tx, rx) = mpsc::channel::<JobEvent>();

@@ -9,8 +9,6 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `engine`, `on_engine`
-
 /// Start the engine; `data_dir` holds partial downloads and their state.
 Future<void> engineInit({required String dataDir}) =>
     RustLib.instance.api.crateApiEngineEngineInit(dataDir: dataDir);
@@ -77,6 +75,14 @@ Future<(String, int)> savePage({
 /// A small file or API answer, through the same proxy as everything else.
 Future<Uint8List> httpGet({required String url, required int max}) =>
     RustLib.instance.api.crateApiEngineHttpGet(url: url, max: max);
+
+/// MD5, SHA-1 and SHA-256 of a file.
+Future<FileSums> fileSums({required String path}) =>
+    RustLib.instance.api.crateApiEngineFileSums(path: path);
+
+/// Unpack a zip into a new folder next to it. Returns the folder and its files.
+Future<(String, List<String>)> unzip({required String path}) =>
+    RustLib.instance.api.crateApiEngineUnzip(path: path);
 
 /// Bytes free where `path` is, or null when the system won't say.
 BigInt? freeSpace({required String path}) =>
