@@ -181,7 +181,10 @@ void main() {
       ..complete(b.id);
     await settle();
     File(a.path!).deleteSync();
-    expect(await d().tidy(), [a]);
+    final path = b.path!;
+    b.path = '/no-such-drive/films/b.mp4';
+    expect(await d().tidy(), [a], reason: 'the drive of b is away');
+    b.path = path;
     expect(d().items, [b]);
   });
 
@@ -295,6 +298,35 @@ void main() {
     expect(pics.fileFor('a').existsSync(), isTrue);
     expect(pics.fileFor('b').existsSync(), isFalse);
     expect(pics.fileFor('c').existsSync(), isTrue);
+  });
+
+  test('pausing or cancelling never turns the computer off', () async {
+    rig.settings.stayAwake = false;
+    var asked = 0;
+    Power(
+      d(),
+      ask: (_) async {
+        asked++;
+        return false;
+      },
+      quit: () async {},
+    ).start();
+    Power.afterwards.value = Afterwards.quit;
+    final a = add('a');
+    await settle();
+    d().pause(a.id);
+    await settle();
+    expect(asked, 0);
+    d().resume(a.id);
+    await settle();
+    d().remove([a.id]);
+    await settle();
+    expect(asked, 0);
+    final b = add('b');
+    await settle();
+    rig.engine.complete(b.id);
+    await settle();
+    expect(asked, 1);
   });
 
   test('what comes after the last download, once', () async {

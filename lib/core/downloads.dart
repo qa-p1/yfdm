@@ -1362,13 +1362,15 @@ class Downloads extends ChangeNotifier {
     return gone;
   }
 
-  /// Takes finished downloads off whose files are no longer there.
+  /// Takes finished downloads off whose files are no longer there. A drive that
+  /// isn't plugged in right now doesn't count.
   Future<List<DownloadItem>> tidy() async {
     final lost = <String>[];
     for (final i in items.toList()) {
       final path = i.path;
       if (i.state != ItemState.done || path == null) continue;
-      if (await FileSystemEntity.type(path) == FileSystemEntityType.notFound) {
+      if (await FileSystemEntity.type(path) == FileSystemEntityType.notFound &&
+          !await _driveIsAway(path)) {
         lost.add(i.id);
       }
     }
@@ -1480,6 +1482,15 @@ class Downloads extends ChangeNotifier {
 
   /// Combined speed of everything running.
   double get totalSpeed => items.fold(0, (s, i) => s + i.speed);
+
+  static final _drives = RegExp('^/(Volumes|media|mnt|run/media|storage)/');
+
+  static Future<bool> _driveIsAway(String path) async {
+    final folder = Directory(p.dirname(path));
+    if (await folder.exists()) return false;
+    // One missing folder was deleted; a whole missing branch is a drive.
+    return _drives.hasMatch(path) || !await folder.parent.exists();
+  }
 
   /// Bytes done and in all, over everything under way whose size is known.
   (int, int) get totalProgress => items

@@ -39,7 +39,8 @@ class Power {
   /// restart.
   static final afterwards = ValueNotifier(Afterwards.nothing);
 
-  bool _worked = false;
+  /// What has been under way since the choice was made.
+  final _worked = <DownloadItem>{};
   bool _awake = false;
   bool _asking = false;
   Process? _guard;
@@ -60,11 +61,19 @@ class Power {
       awake ? unawaited(_hold()) : _letGo();
     }
     if (afterwards.value == Afterwards.nothing) {
-      _worked = false;
+      _worked.clear();
       return;
     }
-    if (busy) _worked = true;
-    if (_worked && !_asking && downloads.activeCount == 0) unawaited(_finish());
+    _worked.addAll(downloads.items.where((i) => i.isWorking));
+    if (!_asking && _allDone) unawaited(_finish());
+  }
+
+  /// Something has to have come to its end. Pausing or cancelling the last
+  /// download means that somebody is there, and not that all is done.
+  bool get _allDone {
+    if (downloads.activeCount > 0) return false;
+    final left = _worked.where((i) => downloads.byId(i.id) == i);
+    return left.isNotEmpty && left.every((i) => i.state != ItemState.paused);
   }
 
   Future<void> _finish() async {
@@ -73,7 +82,7 @@ class Power {
     final go = await ask(what);
     _asking = false;
     // Something new may have come in during the countdown.
-    if (go && downloads.activeCount > 0) return;
+    if (go && !_allDone) return;
     afterwards.value = Afterwards.nothing;
     if (go) await _do(what);
   }
