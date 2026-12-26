@@ -724,7 +724,7 @@ class _LinkSheetState extends State<LinkSheet> {
                             ),
                           ),
                         ),
-                        if (r.entries.length > 6)
+                        if (r.entries.length > 6 && _words == null)
                           YfQuietButton(
                             label: 'Range',
                             icon: Ph.listNumbers,

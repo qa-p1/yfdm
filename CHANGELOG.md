@@ -2,6 +2,43 @@
 
 What changed in each version of yfdm, newest first.
 
+## 1.1.0
+
+Faster downloads, a lighter app and many new things to do. The look is the same.
+
+**Faster**
+- Connections share a file by speed: when one is slow, a faster one takes over the rest of its work.
+- Streams ask again for a piece that hangs instead of waiting for it.
+- Downloads carry on from the exact byte after a pause, a restart or a lost connection.
+- Up to 32 connections per file.
+- Links from a site you just used are read quicker, and a link you open again within twenty minutes is there at once.
+- The next links in the queue are read before it is their turn.
+- Progress redraws only what changed, start-up steps run side by side, and cover pictures are kept on the device.
+
+**New for links**
+- Type words instead of a link to search YouTube.
+- Numbered links: `photo[01-20].jpg` brings in twenty files.
+- Only the cover, or only the subtitles, without the video.
+- yfdm remembers for each site whether you took video or audio, and the quality.
+
+**New for files**
+- Make a GIF from a video you have.
+- Even volume, so quiet and loud ones play equally loud.
+- Checksums, compared with the one the site gives you.
+- Unpack ZIP files.
+
+**New for the queue**
+- A graph of the last minute's speed for each download.
+- A slower speed at other hours, instead of waiting.
+- Quit, sleep or shut down when everything is done, with a minute to change your mind (computers only, and no shut down on Mac).
+- The computer stays awake while something downloads.
+
+**New for the library**
+- Undo after taking something off the list.
+- Copy the links of what you ticked, or save all links as a text file.
+- Tidy up takes off what was moved or deleted outside yfdm.
+- The player repeats, jumps ten seconds and changes speed.
+
 ## 1.0.0
 
 The first release: everything yfdm does, on Android, iPhone, Windows, macOS and Linux.

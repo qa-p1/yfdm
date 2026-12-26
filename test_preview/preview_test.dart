@@ -1,6 +1,8 @@
 // Renders the screens to PNGs for design review:
 //   flutter test test_preview --update-goldens
+import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -232,6 +234,12 @@ YfdmCore _core({
         path: s == ItemState.done ? '/home/you/$title.$ext' : null,
         files: s == ItemState.done ? ['/home/you/$title.$ext'] : const [],
       )..speed = speed;
+      if (speed > 0) {
+        i.speeds.addAll([
+          for (var n = 0; n < 90; n++)
+            speed * (0.8 + 0.25 * math.sin(n / 9) * math.cos(n / 4)),
+        ]);
+      }
       return i;
     }
 
@@ -470,7 +478,10 @@ void main() {
       t,
       'search',
       _core(result: _list),
-      then: (c) async => openLink(c, searchFor('night drive')),
+      then: (c) async {
+        // It only ends when the sheet closes.
+        unawaited(openLink(c, searchFor('night drive')));
+      },
     ),
   );
   testWidgets(
@@ -644,7 +655,7 @@ void main() {
       t,
       'network',
       c,
-      size: const Size(390, 1100),
+      size: const Size(390, 1500),
       then: (c) => _push(c, const NetworkPage()),
     );
   });
