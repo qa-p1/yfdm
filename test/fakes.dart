@@ -251,7 +251,9 @@ class Rig {
     history = History(File(p.join(dir.path, 'history.json')));
     resolver = FakeResolver(results ?? {}, engine);
     downloads = make();
+    _last = this;
   }
+  static Rig? _last;
   final Directory dir;
   late final FakeEngine engine;
   late final Settings settings;
@@ -274,6 +276,19 @@ class Rig {
   );
 }
 
-/// Lets files, microtasks and short timers happen.
-Future<void> settle([int ms = 60]) =>
-    Future.delayed(Duration(milliseconds: ms));
+/// Lets files, microtasks and short timers happen. A download that is being
+/// finished writes real files, so it gets the time a busy machine needs.
+Future<void> settle([int ms = 60]) async {
+  await Future<void>.delayed(Duration(milliseconds: ms));
+  final w = Stopwatch()..start();
+  bool finishing() =>
+      Rig._last?.downloads.items.any((i) => i.state == ItemState.finishing) ??
+      false;
+  while (finishing() && w.elapsed < const Duration(seconds: 5)) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    // Once it is finished, the next one starts.
+    if (!finishing()) {
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+    }
+  }
+}
