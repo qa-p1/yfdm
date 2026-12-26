@@ -130,10 +130,15 @@ class RecipeEditor extends StatelessWidget {
                 'Keeps picture, sound and subtitles exactly as they came.',
               VideoBox.webm =>
                 'For the web. Picks VP9 or AV1; other video becomes an MKV.',
+              VideoBox.gif => 'A short clip without sound. Best for a few seconds: longer ones get very big.',
             },
             child: YfSegmented<VideoBox>(
-              values: VideoBox.values,
-              labels: const ['MP4', 'MKV', 'WebM'],
+              // Made from files already here: nobody wants an hour as a GIF.
+              values: [
+                for (final b in VideoBox.values)
+                  if (local || b != VideoBox.gif) b,
+              ],
+              labels: ['MP4', 'MKV', 'WebM', if (local) 'GIF'],
               value: r.box,
               onChanged: (b) => onChanged(r.copyWith(box: b)),
             ),
@@ -177,6 +182,14 @@ class RecipeEditor extends StatelessWidget {
                 detail: count(chapters.length, 'chapter'),
                 value: r.split,
                 onChanged: (v) => onChanged(r.copyWith(split: v)),
+              ),
+            if (kind != ChoiceKind.videoOnly && r.box != VideoBox.gif || !video)
+              YfSwitchRow(
+                icon: Ph.speakerHigh,
+                title: 'Even volume',
+                detail: 'Quiet and loud ones play equally loud. Takes longer',
+                value: r.even,
+                onChanged: (v) => onChanged(r.copyWith(even: v)),
               ),
             if (youtube && !local)
               YfSwitchRow(

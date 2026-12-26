@@ -5,6 +5,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
 import '../src/rust/api/engine.dart' as rust;
 import '../src/rust/api/types.dart' as rt;
 import 'engine.dart';
@@ -12,8 +14,50 @@ import 'extractor.dart';
 import 'models.dart';
 import 'options.dart';
 
+/// Words to look for on YouTube, written as a link the extractor knows.
+String searchFor(String words, [int most = 20]) =>
+    'ytsearch$most:${words.trim()}';
+
+/// The words again, or null when [url] is no search.
+String? searchedWords(String url) =>
+    RegExp(r'^ytsearch\d+:(.+)$', dotAll: true).firstMatch(url)?[1];
+
+/// Words rather than a link: "node.js course", but not "example.com/a b".
+bool isSearch(String text) {
+  final t = text.trim();
+  if (t.isEmpty || t.contains('://') || extractUrls(t).isNotEmpty) return false;
+  return t.contains(RegExp(r'\s')) || extractUrl(t) == null;
+}
+
+final _counter = RegExp(r'\[(\d{1,9})-(\d{1,9})\]');
+
+/// "https://a.b/[01-12].jpg" as twelve links. Anything else stays as it is.
+List<String> countOut(String link, {int most = 1000}) {
+  final m = _counter.firstMatch(link);
+  if (m == null) return [link];
+  final from = int.parse(m[1]!), to = int.parse(m[2]!);
+  if (to < from) return [link];
+  final width = m[1]!.startsWith('0') ? m[1]!.length : 0;
+  final out = <String>[];
+  for (var n = from; n <= to && out.length < most; n++) {
+    out.addAll(
+      countOut(
+        link.replaceRange(m.start, m.end, '$n'.padLeft(width, '0')),
+        most: most - out.length,
+      ),
+    );
+  }
+  return out;
+}
+
 /// Every link in a text or an imported file, each once, in order.
 List<String> extractUrls(String text) {
+  if (_counter.hasMatch(text)) {
+    text = text
+        .split(RegExp(r'\s+'))
+        .expand((w) => w.contains('/') ? countOut(w) : [w])
+        .join('\n');
+  }
   final out = <String>{};
   for (final m in RegExp(
     r'''https?://[^\s<>"'`]+''',
@@ -65,6 +109,7 @@ String? extractUrl(String text) {
 }
 
 String hostLabel(String url) {
+  if (searchedWords(url) != null) return 'YouTube';
   final h = Uri.tryParse(url)?.host ?? url;
   return h.startsWith('www.') ? h.substring(4) : h;
 }
@@ -98,11 +143,59 @@ class Resolver {
   final bool useExtractor;
   final Engine engine;
 
-  /// [limit] is how much of a list to read.
-  Future<LinkResult> resolve(String url, {int depth = 0, int? limit}) async {
-    final rustFuture = rust
-        .linkProbe(url: url)
-        .then<rt.LinkProbe?>((v) => v, onError: (_) => null);
+  final _found =
+      <String, ({Future<LinkResult> result, DateTime at, int limit})>{};
+
+  /// Media addresses run out, usually after hours. This is well before that.
+  static const _keep = Duration(minutes: 20);
+
+  /// Addresses found before no longer hold: another proxy, a new sign-in.
+  void forget() => _found.clear();
+
+  /// [limit] is how much of a list to read. An answer is kept for a while, so
+  /// looking at a link and then downloading it asks the site once. [fresh]
+  /// asks again, for when the last answer turned out to be no good.
+  Future<LinkResult> resolve(
+    String url, {
+    int depth = 0,
+    int? limit,
+    bool fresh = false,
+  }) async {
+    final now = DateTime.now();
+    final wanted = limit ?? 0;
+    _found.removeWhere((_, f) => now.difference(f.at) > _keep);
+    final known = _found[url];
+    if (known != null && !fresh) {
+      final r = await known.result;
+      // A list that was only read in part is no use to whoever wants it all.
+      final enough =
+          r.kind != LinkKind.playlist || known.limit >= wanted || !r.more;
+      if (r.kind != LinkKind.problem && !r.isLive && enough) return r;
+    }
+    if (_found.length > 200) _found.remove(_found.keys.first);
+    final result = look(url, depth: depth, limit: limit, fresh: fresh);
+    _found[url] = (result: result, at: now, limit: wanted);
+    try {
+      return await result;
+    } catch (_) {
+      if (identical(_found[url]?.result, result)) _found.remove(url);
+      rethrow;
+    }
+  }
+
+  /// The work behind [resolve], without its memory.
+  @protected
+  Future<LinkResult> look(
+    String url, {
+    required int depth,
+    int? limit,
+    bool fresh = false,
+  }) async {
+    final rustFuture = searchedWords(url) != null
+        ? Future<rt.LinkProbe?>.value()
+        : rust
+              .linkProbe(url: url)
+              .then<rt.LinkProbe?>((v) => v, onError: (_) => null);
     final pyFuture = useExtractor
         ? Extractor.instance
               .probe(url, limit: limit)
@@ -146,7 +239,12 @@ class Resolver {
           );
         case 'redirect':
           if (depth < 3) {
-            return resolve('${py['target']}', depth: depth + 1, limit: limit);
+            return resolve(
+              '${py['target']}',
+              depth: depth + 1,
+              limit: limit,
+              fresh: fresh,
+            );
           }
         case 'media':
           final r = buildMediaResult(py);

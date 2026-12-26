@@ -26,6 +26,7 @@ class Background {
       if (call.method == 'pause') downloads.pauseAll();
     });
     downloads.addListener(_sync);
+    downloads.progress.addListener(_sync);
     _sync();
   }
 

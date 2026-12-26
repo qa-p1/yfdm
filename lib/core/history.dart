@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -6,7 +7,7 @@ import 'models.dart';
 import 'store.dart';
 
 class HistoryEntry {
-  const HistoryEntry({
+  HistoryEntry({
     required this.url,
     required this.title,
     required this.kind,
@@ -24,6 +25,9 @@ class HistoryEntry {
   final String? thumbnail;
   final int size;
   final String? key;
+
+  /// Entries never change, so they are only encoded once.
+  late final String json = jsonEncode(toJson());
 
   Map<String, Object?> toJson() => {
     'url': url,
@@ -56,7 +60,9 @@ class History extends ChangeNotifier {
 
   /// Newest first.
   final List<HistoryEntry> entries = [];
-  final _seen = <String>{};
+
+  /// Made when first asked for: ten thousand links take a moment to compare.
+  Set<String>? _seen;
 
   static String _id(String url, ChoiceKind kind) =>
       '${kind == ChoiceKind.audio} ${sameLink(url)}';
@@ -88,9 +94,7 @@ class History extends ChangeNotifier {
     _save();
   }
 
-  void _index() => _seen
-    ..clear()
-    ..addAll(entries.map((e) => _id(e.url, e.kind)));
+  void _index() => _seen = null;
 
   void add(HistoryEntry e) {
     entries.insert(0, e);
@@ -98,11 +102,13 @@ class History extends ChangeNotifier {
       entries.removeLast();
       _index();
     }
-    _seen.add(_id(e.url, e.kind));
+    _seen?.add(_id(e.url, e.kind));
     _save();
   }
 
-  bool has(String url, ChoiceKind kind) => _seen.contains(_id(url, kind));
+  bool has(String url, ChoiceKind kind) => (_seen ??= {
+    for (final e in entries) _id(e.url, e.kind),
+  }).contains(_id(url, kind));
 
   void remove(HistoryEntry e) {
     entries.remove(e);
@@ -112,7 +118,7 @@ class History extends ChangeNotifier {
 
   void clear() {
     entries.clear();
-    _seen.clear();
+    _index();
     _save();
   }
 
@@ -120,7 +126,7 @@ class History extends ChangeNotifier {
   Future<void> flush() => _store.flush();
 
   void _save() {
-    _store.write(export);
+    _store.writeText(() => '[${entries.map((e) => e.json).join(',')}]');
     notifyListeners();
   }
 }
@@ -128,9 +134,21 @@ class History extends ChangeNotifier {
 /// Two addresses of the same thing look alike: no tracking words, no `www.`,
 /// and one form for YouTube's many.
 String sameLink(String url) {
+  // The same few links are compared over and over.
+  final known = _sameLinks[url];
+  if (known != null) return known;
+  if (_sameLinks.length > 20000) _sameLinks.clear();
+  return _sameLinks[url] = _sameLink(url);
+}
+
+final _sameLinks = <String, String>{};
+final _wwwHost = RegExp(r'^(www|m|music)\.');
+final _shortVideo = RegExp(r'^/(shorts|live|embed)/([\w-]+)');
+
+String _sameLink(String url) {
   final u = Uri.tryParse(url);
   if (u == null) return url;
-  var host = u.host.toLowerCase().replaceFirst(RegExp(r'^(www|m|music)\.'), '');
+  var host = u.host.toLowerCase().replaceFirst(_wwwHost, '');
   final q = Map.of(u.queryParameters)
     ..removeWhere(
       (k, _) =>
@@ -154,7 +172,7 @@ String sameLink(String url) {
     path = '/watch';
   }
   if (host == 'youtube.com') {
-    final short = RegExp(r'^/(shorts|live|embed)/([\w-]+)').firstMatch(path);
+    final short = _shortVideo.firstMatch(path);
     if (short != null) {
       path = '/watch';
       q['v'] = short[2]!;

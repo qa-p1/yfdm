@@ -463,6 +463,24 @@ List<String> buildArgs({
   required String out,
 }) {
   final ext = p.extension(out).substring(1);
+  if (ext == 'gif') {
+    return [
+      ..._quiet,
+      ..._range(span),
+      '-i',
+      main,
+      '-map_metadata',
+      '-1',
+      '-vf',
+      // Its own 256 colours: with the usual ones a GIF looks like 1995.
+      "fps=12,scale='min(480,iw)':-2:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=bayer:bayer_scale=4",
+      '-an',
+      '-sn',
+      '-loop',
+      '0',
+      out,
+    ];
+  }
   final picture = kind != ChoiceKind.audio && videoCodec != null;
   final sound = kind != ChoiceKind.videoOnly && audioCodec != null;
   // Ogg and WAV files have no place for a picture.
@@ -561,7 +579,25 @@ List<String> buildArgs({
   return args..add(out);
 }
 
+/// Around the loudness streaming services play at.
+const _even = ['-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-ar', '48000'];
+
 List<String> _soundArgs(ChoiceKind kind, Recipe r, String codec, String ext) {
+  if (r.even) {
+    final lossy = kind == ChoiceKind.audio && r.sound.lossy;
+    final rate = ['-b:a', lossy ? '${r.kbps}k' : '256k'];
+    return [
+      ..._even,
+      ...switch (ext) {
+        'mp3' => ['-c:a', 'libmp3lame', ...rate],
+        'opus' || 'webm' => ['-c:a', 'libopus', ...rate],
+        'ogg' => ['-c:a', 'libvorbis', '-q:a', '7'],
+        'flac' => ['-c:a', 'flac'],
+        'wav' => ['-c:a', 'pcm_s16le'],
+        _ => ['-c:a', 'aac', ...rate],
+      },
+    ];
+  }
   if (kind != ChoiceKind.audio) {
     if (ext == 'webm') {
       return codec == 'opus' || codec == 'vorbis'

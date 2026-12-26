@@ -7,7 +7,7 @@ class JsonFile {
   JsonFile(this.file);
   final File file;
   Timer? _timer;
-  Object? Function()? _pending;
+  String Function()? _pending;
   Future<void> _last = Future.value();
 
   Future<Object?> read() async {
@@ -24,8 +24,12 @@ class JsonFile {
     }
   }
 
-  void write(Object? Function() data) {
-    _pending = data;
+  void write(Object? Function() data) => writeText(() => jsonEncode(data()));
+
+  /// For lists whose entries keep their own JSON, so that one change does not
+  /// encode ten thousand others again.
+  void writeText(String Function() json) {
+    _pending = json;
     _timer ??= Timer(const Duration(milliseconds: 500), flush);
   }
 
@@ -35,7 +39,7 @@ class JsonFile {
     final make = _pending;
     _pending = null;
     if (make == null) return _last;
-    final text = jsonEncode(make());
+    final text = make();
     return _last = _last.then((_) async {
       try {
         await file.parent.create(recursive: true);

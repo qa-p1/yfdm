@@ -36,6 +36,12 @@ abstract class Engine {
   int? freeSpace(String path);
   Future<(String, int)> savePage(String url, String dir, String stem);
   Future<Uint8List> get(String url, {int max = 4 << 20});
+
+  /// MD5, SHA-1 and SHA-256, in lowercase hex.
+  Future<Map<String, String>> checksums(String path);
+
+  /// Unpacks a zip into a new folder next to it: the folder and its files.
+  Future<(String, List<String>)> unzip(String path);
 }
 
 class RustEngine implements Engine {
@@ -107,4 +113,12 @@ class RustEngine implements Engine {
   @override
   Future<Uint8List> get(String url, {int max = 4 << 20}) =>
       rust.httpGet(url: url, max: max);
+  @override
+  Future<Map<String, String>> checksums(String path) async {
+    final s = await rust.fileSums(path: path);
+    return {'SHA-256': s.sha256, 'SHA-1': s.sha1, 'MD5': s.md5};
+  }
+
+  @override
+  Future<(String, List<String>)> unzip(String path) => rust.unzip(path: path);
 }

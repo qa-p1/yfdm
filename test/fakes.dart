@@ -144,6 +144,16 @@ class FakeEngine implements Engine {
     }
     throw StateError('HTTP 404');
   }
+
+  @override
+  Future<Map<String, String>> checksums(String path) async => {
+    'SHA-256': 'aa' * 32,
+    'SHA-1': 'bb' * 20,
+    'MD5': 'cc' * 16,
+  };
+  @override
+  Future<(String, List<String>)> unzip(String path) async =>
+      (p.withoutExtension(path), [p.join(p.withoutExtension(path), 'a')]);
 }
 
 /// "Converts" by copying the first input.
@@ -167,9 +177,18 @@ class FakeResolver extends Resolver {
   FakeResolver(this.results, FakeEngine e) : super(engine: e);
   final Map<String, LinkResult> results;
   final asked = <String>[];
+
+  /// Links that had to be looked at anew.
+  final anew = <String>[];
   @override
-  Future<LinkResult> resolve(String url, {int depth = 0, int? limit}) async {
+  Future<LinkResult> resolve(
+    String url, {
+    int depth = 0,
+    int? limit,
+    bool fresh = false,
+  }) async {
     asked.add(url);
+    if (fresh) anew.add(url);
     return results[url] ??
         LinkResult(
           url: url,

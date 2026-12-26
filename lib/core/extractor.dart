@@ -5,6 +5,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:path/path.dart' as p;
@@ -59,7 +60,15 @@ class Extractor {
     );
   }
 
-  Future<void> _connect() async {
+  Future<void>? _connecting;
+
+  /// Two links at once share one connection.
+  Future<void> _connect() {
+    if (_socket != null && available) return Future.value();
+    return _connecting ??= _open().whenComplete(() => _connecting = null);
+  }
+
+  Future<void> _open() async {
     if (_socket != null) return;
     if (_starting == null) {
       throw ExtractorError('offline', 'Extractor not started');
@@ -73,7 +82,7 @@ class Extractor {
         port = int.tryParse(f.readAsStringSync().trim());
         if (port != null) break;
       }
-      await Future.delayed(const Duration(milliseconds: 150));
+      await Future.delayed(const Duration(milliseconds: 40));
     }
     if (port == null) {
       throw ExtractorError('offline', 'Extractor did not start');
@@ -106,6 +115,7 @@ class Extractor {
 
   void _onClosed() {
     _socket = null;
+    available = false;
     for (final c in _pending.values) {
       if (!c.isCompleted) {
         c.completeError(
@@ -116,10 +126,14 @@ class Extractor {
     _pending.clear();
   }
 
-  void _onLine(String line) {
+  Future<void> _onLine(String line) async {
     final Map<String, Object?> msg;
     try {
-      msg = (jsonDecode(line) as Map).cast<String, Object?>();
+      // The answer for a long playlist takes long enough to stop an animation.
+      final Object? j = line.length < 100000
+          ? jsonDecode(line)
+          : await Isolate.run(() => jsonDecode(line));
+      msg = (j as Map).cast<String, Object?>();
     } catch (_) {
       return;
     }

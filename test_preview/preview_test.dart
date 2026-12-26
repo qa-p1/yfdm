@@ -49,8 +49,12 @@ class _Fixed extends Resolver {
   _Fixed(this.result) : super(useExtractor: false, engine: FakeEngine('/tmp'));
   final LinkResult result;
   @override
-  Future<LinkResult> resolve(String url, {int depth = 0, int? limit}) async =>
-      result;
+  Future<LinkResult> resolve(
+    String url, {
+    int depth = 0,
+    int? limit,
+    bool fresh = false,
+  }) async => result;
 }
 
 final _media = LinkResult(
@@ -459,6 +463,33 @@ void main() {
   testWidgets(
     'playlist',
     (t) => _shot(t, 'playlist', _core(result: _list), then: _open),
+  );
+  testWidgets(
+    'search',
+    (t) => _shot(
+      t,
+      'search',
+      _core(result: _list),
+      then: (c) async => openLink(c, searchFor('night drive')),
+    ),
+  );
+  testWidgets(
+    'convert gif',
+    (t) => _shot(
+      t,
+      'convert_gif',
+      _core(),
+      size: const Size(390, 1100),
+      then: (c) async {
+        await _push(c, const ConvertPage(files: ['/v/Harbour at dawn.mp4']));
+        for (var i = 0; i < 8; i++) {
+          await t.pump(const Duration(milliseconds: 120));
+        }
+        await t.tap(find.text('Video'));
+        await t.pump(const Duration(milliseconds: 300));
+        await t.tap(find.text('GIF'));
+      },
+    ),
   );
   testWidgets(
     'page',

@@ -1,6 +1,9 @@
 /// Everything one download can do.
 library;
 
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -122,7 +125,7 @@ class _ItemSheet extends StatelessWidget {
     final core = context.core;
     final d = core.downloads;
     return ListenableBuilder(
-      listenable: d,
+      listenable: Listenable.merge([d, item.progress]),
       builder: (context, _) {
         final c = context.yf;
         final i = item;
@@ -188,6 +191,8 @@ class _ItemSheet extends StatelessWidget {
               ],
             ),
             const SizedBox(height: YfSpace.xs),
+            if (i.state == ItemState.running && i.speeds.length > 1)
+              SpeedGraph(i.speeds),
             if (there) ...[
               row(
                 Ph.play,
@@ -208,6 +213,23 @@ class _ItemSheet extends StatelessWidget {
               row(Ph.pencilSimple, 'Rename', () => _rename(page, i)),
               if (canChooseFolder)
                 row(Ph.folder, 'Move', () => moveItems(page, [i])),
+              if (i.files.length == 1 &&
+                  p.extension(i.path!).toLowerCase() == '.zip')
+                row(
+                  Ph.fileZip,
+                  'Unpack',
+                  () => unawaited(unpack(page, i)),
+                  detail: 'Into a new folder next to it',
+                ),
+              if (i.files.length == 1 && kindOf(i) == ChoiceKind.file)
+                row(
+                  Ph.fingerprint,
+                  'Check the file',
+                  () => unawaited(
+                    showYfSheet<void>(page, builder: (_) => _Checksums(i)),
+                  ),
+                  detail: 'Compare its checksum with the one on the site',
+                ),
             ],
             if (done && !there)
               Text(
@@ -279,10 +301,11 @@ class _ItemSheet extends StatelessWidget {
                 ),
             ],
             if (done)
-              row(Ph.x, 'Take off the list', () {
-                d.remove([i.id]);
-                showYfToast(page, 'The file itself stays');
-              })
+              row(
+                Ph.x,
+                'Take off the list',
+                () => takeOff(page, [i], 'The file itself stays'),
+              )
             else
               YfQuietButton(
                 label: i.state == ItemState.failed
@@ -290,7 +313,11 @@ class _ItemSheet extends StatelessWidget {
                     : 'Cancel download',
                 icon: Ph.x,
                 danger: true,
-                onTap: () => go(() => d.remove([i.id])),
+                onTap: () => go(
+                  () => takeOff(page, [
+                    i,
+                  ], i.state == ItemState.failed ? 'Taken off' : 'Cancelled'),
+                ),
               ),
             if (there)
               YfQuietButton(
@@ -322,6 +349,205 @@ class _ItemSheet extends StatelessWidget {
   static Future<void> _limit(BuildContext page, DownloadItem i) async {
     final v = await askSpeed(page, i.speedLimit);
     if (v != null && page.mounted) page.core.downloads.setItemLimit(i.id, v);
+  }
+}
+
+/// Off the list, with a way back.
+void takeOff(BuildContext context, List<DownloadItem> items, String say) {
+  final d = context.core.downloads;
+  final gone = d.remove(items.map((i) => i.id));
+  showYfToast(context, say, action: 'Undo', onAction: () => d.putBack(gone));
+}
+
+Future<void> unpack(BuildContext context, DownloadItem i) async {
+  final core = context.core;
+  showYfToast(context, 'Unpacking');
+  try {
+    final (folder, files) = await core.engine.unzip(i.path!);
+    if (!context.mounted) return;
+    showYfToast(
+      context,
+      '${count(files.length, 'file')} in ${p.basename(folder)}',
+      action: isDesktop ? 'Show' : null,
+      onAction: () => reveal(folder),
+    );
+  } catch (_) {
+    if (context.mounted) showYfToast(context, 'This zip couldn\'t be unpacked');
+  }
+}
+
+/// The last minute of a download.
+class SpeedGraph extends StatelessWidget {
+  const SpeedGraph(this.speeds, {super.key});
+  final List<double> speeds;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.yf;
+    final top = speeds.reduce(math.max);
+    return Semantics(
+      label: 'Speed over the last minute, up to ${fmt.speed(top)}',
+      child: YfCard(
+        color: c.raised,
+        radius: YfRadii.quiet,
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: YfSpace.s,
+          children: [
+            SizedBox(
+              height: 56,
+              child: CustomPaint(
+                painter: _SpeedPainter(List.of(speeds), top, c.accent),
+              ),
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'The last minute',
+                    style: YfType.caption.copyWith(color: c.inkSoft),
+                  ),
+                ),
+                Text(
+                  'Fastest ${fmt.speed(top)}',
+                  style: YfType.caption.copyWith(color: c.inkSoft),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SpeedPainter extends CustomPainter {
+  _SpeedPainter(this.speeds, this.top, this.color);
+  final List<double> speeds;
+  final double top;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (top <= 0) return;
+    // A full minute fills the width; a young download starts at the left.
+    final step = size.width / math.max(speeds.length - 1, 119);
+    double y(double v) => size.height - 1 - v / top * (size.height - 3);
+    final line = Path()..moveTo(0, y(speeds.first));
+    for (var i = 1; i < speeds.length; i++) {
+      line.lineTo(i * step, y(speeds[i]));
+    }
+    final area = Path.from(line)
+      ..lineTo((speeds.length - 1) * step, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas
+      ..drawPath(area, Paint()..color = color.withValues(alpha: 0.16))
+      ..drawPath(
+        line,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..strokeJoin = StrokeJoin.round
+          ..color = color,
+      );
+  }
+
+  @override
+  bool shouldRepaint(_SpeedPainter old) => true;
+}
+
+/// Which checksum [text] holds, if any: the one of ours it is equal to.
+/// Sites write them in capitals, with spaces, or with the file's name behind.
+String? matchingSum(Map<String, String> sums, String text) {
+  final t = text.toLowerCase();
+  for (final e in sums.entries) {
+    if (RegExp('(^|[^0-9a-f])${e.value}([^0-9a-f]|\$)').hasMatch(t) ||
+        t.replaceAll(RegExp(r'[\s:-]'), '') == e.value) {
+      return e.key;
+    }
+  }
+  return null;
+}
+
+class _Checksums extends StatefulWidget {
+  const _Checksums(this.item);
+  final DownloadItem item;
+
+  @override
+  State<_Checksums> createState() => _ChecksumsState();
+}
+
+class _ChecksumsState extends State<_Checksums> {
+  Map<String, String>? _sums;
+  bool _failed = false;
+  String _given = '';
+
+  @override
+  void initState() {
+    super.initState();
+    context.core.engine
+        .checksums(widget.item.path!)
+        .then(
+          (s) {
+            if (mounted) setState(() => _sums = s);
+          },
+          onError: (_) {
+            if (mounted) setState(() => _failed = true);
+          },
+        );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.yf;
+    final sums = _sums;
+    final match = sums == null ? null : matchingSum(sums, _given);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: YfSpace.m,
+      children: [
+        Text('Check the file', style: YfType.heading.copyWith(color: c.ink)),
+        YfField(
+          hint: 'Paste the checksum from the site',
+          onChanged: (v) => setState(() => _given = v.trim()),
+        ),
+        if (_failed)
+          Text(
+            'The file couldn\'t be read.',
+            style: YfType.body.copyWith(color: c.warn),
+          )
+        else if (sums == null)
+          Text(
+            'Reading the file',
+            style: YfType.body.copyWith(color: c.inkSoft),
+          )
+        else ...[
+          if (_given.isNotEmpty)
+            Text(
+              match == null
+                  ? 'It doesn\'t match. The file may be damaged or not the one you wanted.'
+                  : 'It matches, by $match. The file is exactly what the site offers.',
+              style: YfType.strong.copyWith(
+                color: match == null ? c.warn : c.accentText,
+              ),
+            ),
+          for (final e in sums.entries)
+            YfRow(
+              icon: Ph.copy,
+              title: e.key,
+              detail: e.value,
+              trailing: const SizedBox(),
+              onTap: () {
+                Clipboard.setData(ClipboardData(text: e.value));
+                showYfToast(context, '${e.key} copied');
+              },
+            ),
+        ],
+      ],
+    );
   }
 }
 

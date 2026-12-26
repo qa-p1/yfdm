@@ -6,11 +6,15 @@ import 'package:yf_kit/yf_kit.dart';
 
 import '../core/downloads.dart';
 import '../core/models.dart';
+import 'pictures.dart';
 
 /// Where artwork comes from (swapped out in previews and tests).
 ImageProvider Function(String url) artworkImage = (url) =>
     url.startsWith('http')
-    ? NetworkImage(url)
+    ? switch (Pictures.instance) {
+        null => NetworkImage(url),
+        final p => StoredImage(url, p),
+      }
     : FileImage(
         File(
           url.startsWith(stillMark)
@@ -30,8 +34,10 @@ const imageExts = {'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif', 'heic'};
 
 /// The kind a finished file is by its ending, also for plain file links.
 ChoiceKind kindOf(DownloadItem i) {
-  if (i.kind != ChoiceKind.file) return i.kind;
   final e = p.extension(i.path ?? i.title).replaceFirst('.', '').toLowerCase();
+  // A clip turned into a GIF is a picture.
+  if (e == 'gif') return ChoiceKind.image;
+  if (i.kind != ChoiceKind.file) return i.kind;
   if (videoExts.contains(e)) return ChoiceKind.video;
   if (audioExts.contains(e)) return ChoiceKind.audio;
   if (imageExts.contains(e)) return ChoiceKind.image;

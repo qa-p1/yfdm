@@ -21,9 +21,11 @@ import shutil
 import socket
 import sys
 import threading
+import time
 import urllib.parse
 import zipfile
 from concurrent.futures import Future
+from contextlib import contextmanager
 
 _local = threading.local()
 
@@ -302,7 +304,17 @@ class Service:
         self.data_dir = data_dir
         os.makedirs(os.path.join(data_dir, 'cache'), exist_ok=True)
         self._cancel: dict[str, threading.Event] = {}
+        self._idle: list[tuple[tuple, float, object]] = []
+        self._idle_lock = threading.Lock()
         self.js_ready = register_js_provider()
+
+    def warm_up(self) -> None:
+        """Do the slow first steps before anyone asks for a link."""
+        try:
+            with self._ydl(None, None, None):
+                pass
+        except Exception:  # noqa: BLE001 - the first real link will say what is wrong
+            pass
 
     def info(self) -> dict:
         try:
@@ -358,13 +370,59 @@ class Service:
         params.update(extra)
         return params
 
-    def probe(self, url: str, cookies: str | None = None, browser: str | None = None,
-              proxy: str | None = None, limit: int | None = None) -> dict:
+    # A session keeps its connections and what it learnt about a site, so the
+    # second link of a site is quicker. Old ones go: sign-ins change.
+    _IDLE_FOR = 600
+    _IDLE_MAX = 4
+
+    @contextmanager
+    def _ydl(self, cookies: str | None, browser: str | None, proxy: str | None):
         from yt_dlp import YoutubeDL
 
+        def stamp():
+            try:
+                return os.stat(cookies).st_mtime_ns if cookies else None
+            except OSError:
+                return None
+
+        key = (cookies, stamp(), browser, proxy)
+        now = time.monotonic()
+        ydl, old = None, []
+        with self._idle_lock:
+            keep = []
+            for entry in self._idle:
+                if now - entry[1] > self._IDLE_FOR:
+                    old.append(entry[2])
+                elif ydl is None and entry[0] == key:
+                    ydl, since = entry[2], entry[1]
+                else:
+                    keep.append(entry)
+            self._idle = keep
+        for o in old:
+            _close(o)
+        if ydl is None:
+            ydl, since = YoutubeDL(self._ydl_params(cookies, browser, proxy)), now
+        try:
+            yield ydl
+        except BaseException:
+            _close(ydl)  # whatever went wrong must not stay around
+            raise
+        if cookies:
+            # Closing is what writes the sign-in back to its file.
+            _close(ydl)
+            return
+        with self._idle_lock:
+            if len(self._idle) < self._IDLE_MAX:
+                self._idle.append((key, since, ydl))
+                return
+        _close(ydl)
+
+    def probe(self, url: str, cookies: str | None = None, browser: str | None = None,
+              proxy: str | None = None, limit: int | None = None) -> dict:
         # One more than asked for tells us whether the list goes on.
         limit = int(limit or DEFAULT_LIST)
-        with YoutubeDL(self._ydl_params(cookies, browser, proxy, playlistend=limit + 1)) as ydl:
+        with self._ydl(cookies, browser, proxy) as ydl:
+            ydl.params['playlistend'] = limit + 1
             info = ydl.extract_info(url, download=False)
             info = ydl.sanitize_info(info)
         out = normalize(info)
@@ -426,6 +484,13 @@ class Service:
             raise RuntimeError('cancelled')
         finally:
             self._cancel.pop(key, None)
+
+
+def _close(ydl) -> None:
+    try:
+        ydl.close()
+    except Exception:  # noqa: BLE001 - nothing depends on it any more
+        pass
 
 
 def _pick(d: dict, keys) -> dict:

@@ -23,7 +23,10 @@ Future<bool> signInFor(BuildContext context, String url) async {
         builder: (_) => _SignInPage(url: url),
       ),
     );
-    if (ok ?? false) Extractor.instance.cookieFile = core.signIns.cookieFile;
+    if (ok ?? false) {
+      Extractor.instance.cookieFile = core.signIns.cookieFile;
+      core.resolver.forget();
+    }
     return ok ?? false;
   }
   final browser = await showYfSheet<String>(
@@ -39,6 +42,7 @@ void useBrowser(YfdmCore core, String? browser) {
   core.settings.browser = browser;
   core.signIns.browser = browser;
   Extractor.instance.browser = browser;
+  core.resolver.forget();
 }
 
 final browsers = [

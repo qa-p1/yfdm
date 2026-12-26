@@ -41,6 +41,7 @@ def main() -> None:
     with open(tmp, 'w') as f:
         f.write(str(port))
     os.replace(tmp, port_file)
+    threading.Thread(target=service.warm_up, daemon=True).start()
 
     while True:
         conn, _ = srv.accept()

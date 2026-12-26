@@ -529,6 +529,7 @@ String? siteName(String? key) {
   const known = {
     'Youtube': 'YouTube',
     'YoutubeTab': 'YouTube',
+    'YoutubeSearch': 'YouTube',
     'Instagram': 'Instagram',
     'TikTok': 'TikTok',
     'Twitter': 'X',

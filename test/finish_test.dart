@@ -296,6 +296,51 @@ void main() {
     }
   });
 
+  test('a short clip becomes a GIF', () async {
+    final out = await finisher.run(
+      FinishJob(
+        pieces: [Piece(at('v.mp4'), PartRole.main)],
+        recipe: const Recipe(box: VideoBox.gif, start: 1, end: 3),
+        work: work(),
+        kind: ChoiceKind.video,
+      ),
+    );
+    expect(out.single.ext, 'gif');
+    final c = await show(out.single.path, 'stream=codec_name:format=duration');
+    expect(c, contains('gif'));
+    expect((await tool.look(out.single.path)).duration, closeTo(2, 0.3));
+  });
+
+  test('even volume brings a quiet song up', () async {
+    Future<double> loud(String path) async {
+      final r = await Process.run('ffmpeg', [
+        '-hide_banner', '-i', path, '-af', 'volumedetect', '-f', 'null', '-', //
+      ]);
+      return double.parse(
+        RegExp(r'mean_volume: (-?[\d.]+)').firstMatch('${r.stderr}')![1]!,
+      );
+    }
+
+    await tool.run([
+      '-y', '-i', at('a.m4a'), '-af', 'volume=-20dB', at('quiet.m4a'), //
+    ]);
+    for (final f in [SoundFormat.original, SoundFormat.mp3, SoundFormat.flac]) {
+      final out = await finisher.run(
+        FinishJob(
+          pieces: [Piece(at('quiet.m4a'), PartRole.main)],
+          recipe: Recipe(sound: f, even: true),
+          work: work(),
+          kind: ChoiceKind.audio,
+        ),
+      );
+      expect(
+        await loud(out.single.path),
+        greaterThan(await loud(at('quiet.m4a')) + 5),
+        reason: f.label,
+      );
+    }
+  });
+
   test('trims to a start and an end', () async {
     final out = await finisher.run(
       FinishJob(

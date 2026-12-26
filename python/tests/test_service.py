@@ -53,6 +53,31 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(r['kind'], 'media')
         self.assertTrue(any(f['url'].endswith('/clip.mp4') for f in r['formats']))
 
+    def test_a_second_link_uses_the_same_session(self):
+        svc = yfdm_service.Service(tempfile.mkdtemp())
+        with svc._ydl(None, None, None) as first:
+            # Two at once never share one.
+            with svc._ydl(None, None, None) as second:
+                self.assertIsNot(first, second)
+        with svc._ydl(None, None, None) as again:
+            self.assertIn(again, (first, second))
+        with svc._ydl(None, None, 'http://127.0.0.1:1') as proxied:
+            self.assertNotIn(proxied, (first, second))
+        with self.assertRaises(ValueError):
+            with svc._ydl(None, None, None) as broken:
+                raise ValueError()
+        self.assertNotIn(broken, [e[2] for e in svc._idle])
+        svc._IDLE_FOR = -1
+        with svc._ydl(None, None, None) as fresh:
+            self.assertNotIn(fresh, (first, second))
+
+    def test_the_limit_belongs_to_one_link(self):
+        svc = yfdm_service.Service(tempfile.mkdtemp())
+        svc.probe(self.base + '/page', limit=3)
+        svc.probe(self.base + '/page')
+        self.assertEqual(len(svc._idle), 1)
+        self.assertEqual(svc._idle[0][2].params['playlistend'], yfdm_service.DEFAULT_LIST + 1)
+
     def test_classify(self):
         self.assertEqual(yfdm_service.classify_error(Exception('ERROR: Sign in to confirm you are not a bot'))['code'], 'login')
         self.assertEqual(yfdm_service.classify_error(Exception('Unsupported URL: x'))['code'], 'unsupported')

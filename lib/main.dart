@@ -27,11 +27,14 @@ import 'platform/desktop.dart';
 import 'platform/linux_links.dart';
 import 'platform/network.dart';
 import 'platform/notices.dart';
+import 'platform/power.dart';
 import 'platform/single.dart';
 import 'platform/stills.dart';
 import 'src/rust/api/engine.dart' as rust;
 import 'src/rust/frb_generated.dart';
+import 'ui/count_down.dart';
 import 'ui/files.dart';
+import 'ui/pictures.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -46,12 +49,25 @@ Future<void> main(List<String> args) async {
     if (single == null) exit(0);
   }
 
-  await RustLib.init();
-  await rust.engineInit(dataDir: p.join(support.path, 'engine'));
-  final version = (await PackageInfo.fromPlatform()).version;
-
+  // None of these needs another, so they all start now.
   final settings = Settings(File(p.join(support.path, 'prefs.json')));
-  await settings.load();
+  final history = History(File(p.join(support.path, 'history.json')));
+  final info = PackageInfo.fromPlatform();
+  final usualDir = defaultDownloadDir();
+  final documentsDir = Platform.isIOS
+      ? getApplicationDocumentsDirectory()
+      : null;
+  await Future.wait<void>([
+    RustLib.init().then(
+      (_) => rust.engineInit(dataDir: p.join(support.path, 'engine')),
+    ),
+    settings.load(),
+    history.load(),
+    info,
+    usualDir,
+    ?documentsDir,
+  ]);
+  final version = (await info).version;
   final signIns = SignIns.instance = SignIns(
     File(p.join(support.path, 'sign-ins.txt')),
   )..browser = settings.browser;
@@ -74,18 +90,18 @@ Future<void> main(List<String> args) async {
     return;
   }
 
-  final history = History(File(p.join(support.path, 'history.json')));
-  await history.load();
-  final documents = Platform.isIOS
-      ? (await getApplicationDocumentsDirectory()).path
-      : null;
+  final documents = (await documentsDir)?.path;
   final engine = RustEngine();
+  final pictures = Pictures.instance = Pictures(
+    p.join((await getApplicationCacheDirectory()).path, 'pictures'),
+    (url) => engine.get(url, max: 16 << 20),
+  );
   final downloads = Downloads(
     settings: settings,
     history: history,
     engine: engine,
     storeFile: File(p.join(support.path, 'downloads.json')),
-    usualDir: await defaultDownloadDir(),
+    usualDir: await usualDir,
     workDir: p.join(support.path, 'work'),
     sameHome: documents == null ? null : (path) => inDocuments(path, documents),
   );
@@ -93,7 +109,6 @@ Future<void> main(List<String> args) async {
     File(p.join(support.path, 'follows.json')),
     downloads,
   );
-  await follows.load();
   final core = YfdmCore(
     settings: settings,
     history: history,
@@ -115,7 +130,7 @@ Future<void> main(List<String> args) async {
         unawaited(openItem(context, i));
     },
   );
-  await notices.start();
+  unawaited(notices.start());
   final stills = Stills(p.join(support.path, 'stills'), BuiltInTool());
   final tell = downloads.onDone;
   downloads.onDone = (i) {
@@ -123,15 +138,13 @@ Future<void> main(List<String> args) async {
     unawaited(stills.add(i, downloads));
     tell?.call(i);
   };
-  await downloads.load();
-  stills.tidy(downloads);
+  await Future.wait([downloads.load(), follows.load()]);
   Background(downloads).start();
   unawaited(watchNetwork(downloads));
 
-  await Intake.instance.start();
-  links.forEach(Intake.instance.push);
-
   runApp(YfdmApp(core: core));
+  links.forEach(Intake.instance.push);
+  unawaited(Intake.instance.start());
 
   Future<void> saveAll() => Future.wait([
     settings.flush(),
@@ -150,6 +163,15 @@ Future<void> main(List<String> args) async {
         await single?.release();
       },
     );
+    Power(
+      downloads,
+      ask: (what) async {
+        desktop!.show();
+        final context = navigatorKey.currentState?.overlay?.context;
+        return context != null && await countDown(context, what);
+      },
+      quit: desktop.quit,
+    ).start();
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => desktop!.start(hidden: args.contains(Desktop.hiddenFlag)),
     );
@@ -171,6 +193,8 @@ Future<void> main(List<String> args) async {
   // Give the extractor a head start; everything here can wait.
   Timer(const Duration(seconds: 8), () {
     follows.start();
+    stills.tidy(downloads);
+    unawaited(pictures.tidy());
     unawaited(_lookForUpdates(core));
     Timer.periodic(const Duration(hours: 6), (_) => _lookForUpdates(core));
   });
